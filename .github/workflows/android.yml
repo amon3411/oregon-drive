@@ -1,12 +1,23 @@
 name: Android APK
 
+# Every push builds a signed APK and keeps it as a build artifact. Nothing is published.
+# To publish a release (what Obtainium installs), run this workflow by hand and tick "publish".
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release with this APK"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+env:
+  VERSION_CODE: ${{ github.run_number }}
+  VERSION_NAME: 0.2.${{ github.run_number }}
 
 jobs:
   apk:
@@ -20,18 +31,43 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run sync
-      - name: Build debug APK
+
+      - name: Decrypt signing key
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the KEYSTORE_PASSWORD repository secret (Settings > Secrets and variables > Actions). See docs/RELEASING.md."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:KEYSTORE_PASSWORD
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: oregondrive
         run: |
           chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug --no-daemon
+          cd android && ./gradlew assembleRelease --no-daemon
+
+      - name: Verify signature
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $APKSIGNER verify --print-certs "$APK" | grep -E "Signer #1 certificate SHA-256|Verifies"
+          cp "$APK" "OregonDrive-${VERSION_NAME}.apk"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: oregon-drive-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-      - name: Publish APK as the "latest" release (easy phone download)
-        if: github.ref == 'refs/heads/main'
-        env: { GH_TOKEN: "${{ github.token }}" }
+          name: OregonDrive-${{ env.VERSION_NAME }}
+          path: OregonDrive-${{ env.VERSION_NAME }}.apk
+
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk OregonDrive.apk
-          gh release delete latest --cleanup-tag -y || true
-          gh release create latest OregonDrive.apk --prerelease --title "Latest build" --notes "Debug APK built from ${GITHUB_SHA::7}. Open this page on your phone and tap OregonDrive.apk to install."
+          gh release create "v${VERSION_NAME}" "OregonDrive-${VERSION_NAME}.apk" \
+            --title "Oregon Drive ${VERSION_NAME}" \
+            --notes "Signed build ${VERSION_NAME} from ${GITHUB_SHA::7}. Obtainium picks this up automatically; or tap the APK to install."
