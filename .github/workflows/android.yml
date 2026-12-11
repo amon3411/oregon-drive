@@ -55,7 +55,8 @@ jobs:
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
-          $APKSIGNER verify --print-certs "$APK" | grep -E "Signer #1 certificate SHA-256|Verifies"
+          $APKSIGNER verify --verbose --print-certs "$APK" > signer.txt   # exits non-zero if the signature is invalid
+          grep -E "Verifies|certificate SHA-256" signer.txt || true
           cp "$APK" "OregonDrive-${VERSION_NAME}.apk"
 
       - uses: actions/upload-artifact@v4
