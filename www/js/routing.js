@@ -1,10 +1,11 @@
 import { OSRM_URL } from "./config.js";
 import { haversine } from "./util.js";
+import { fetchJson } from "./net.js";
 
 // Driving route from the public OSRM demo server. Swap for a self-hosted router before wider use.
 export async function fetchRoute(from, to) {
-  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true`;
-  const j = await (await fetch(url)).json();
+  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true&alternatives=false`;
+  const j = await fetchJson(url, { timeout: 20000 });
   if (!j.routes || !j.routes.length) throw new Error("No route found");
   return j.routes[0];
 }

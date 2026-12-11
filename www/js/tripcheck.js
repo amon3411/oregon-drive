@@ -1,20 +1,20 @@
 import { TC_BASE } from "./config.js";
 import { store } from "./store.js";
+import { fetchJson } from "./net.js";
 import { inRegion } from "./util.js";
 
 // Fetch a TripCheck endpoint. In the Android app, CapacitorHttp makes fetch() native, so there is no CORS problem.
 // In a plain browser you may need the optional proxy (see api/tripcheck.js).
 export async function tcFetch(path) {
   const key = store.get("tc_key"), proxy = store.get("tc_proxy");
-  if (proxy) {
-    const r = await fetch(`${proxy}${proxy.includes("?") ? "&" : "?"}path=${encodeURIComponent(path)}`);
-    if (!r.ok) throw new Error("Proxy returned " + r.status);
-    return r.json();
-  }
+  if (proxy) return fetchJson(`${proxy}${proxy.includes("?") ? "&" : "?"}path=${encodeURIComponent(path)}`);
   if (!key) throw new Error("NO_KEY");
-  const r = await fetch(TC_BASE + path, { headers: { "Ocp-Apim-Subscription-Key": key, "Cache-Control": "no-cache" } });
-  if (!r.ok) throw new Error(r.status === 401 ? "TripCheck rejected the API key (401)" : "TripCheck returned " + r.status);
-  return r.json();
+  try {
+    return await fetchJson(TC_BASE + path, { headers: { "Ocp-Apim-Subscription-Key": key } });
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) throw new Error("TripCheck rejected the API key");
+    throw e;
+  }
 }
 
 // The exact JSON field names are not confirmed yet (see docs/TRIPCHECK.md), so this walks each record,

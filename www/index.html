@@ -3,51 +3,83 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101418">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#202124" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.json">
 <title>Oregon Drive</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<!-- Icon set: simple outline icons, colored with currentColor -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17.3v.4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4Z"/><circle cx="12" cy="13" r="3.2"/></symbol>
+    <symbol id="i-cone" viewBox="0 0 24 24"><path d="M12 3 7 20h10L12 3Z"/><path d="M9.2 12h5.6M8.2 16h7.6"/></symbol>
+    <symbol id="i-wx" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5 4.5 4.5 0 0 1 17 18Z"/></symbol>
+    <symbol id="i-nav" viewBox="0 0 24 24"><path d="M12 3 5 20l7-4 7 4Z"/></symbol>
+    <symbol id="i-turn" viewBox="0 0 24 24"><path d="M7 20v-8a3 3 0 0 1 3-3h7M13 5l4 4-4 4"/></symbol>
+    <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 18 18 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </defs>
+</svg>
+
 <div id="map"></div>
 
-<div id="turn"></div>
+<div id="turn" role="status">
+  <svg class="ic"><use href="#i-turn"/></svg>
+  <div class="tt"><div id="turnDist"></div><div id="turnTxt"></div></div>
+  <button id="turnEnd" aria-label="End navigation"><svg class="ic"><use href="#i-close"/></svg></button>
+</div>
+
 <div id="search">
-  <input id="q" type="search" placeholder="Search Bend to Newport" autocomplete="off">
+  <label class="searchbar">
+    <svg class="ic"><use href="#i-search"/></svg>
+    <input id="q" type="search" placeholder="Search here" autocomplete="off" enterkeyhint="search">
+  </label>
   <div id="results"></div>
   <div id="chips"></div>
 </div>
-<div class="layers">
-  <button id="lyInc" title="TripCheck incidents">🚧</button>
-  <button id="lyWx" title="NWS alerts">⚠️</button>
-  <button id="lyCam" title="TripCheck cameras">📷</button>
-  <button id="lyMe" title="My location">📍</button>
+
+<div class="fabs">
+  <button id="lyInc" class="fab on" aria-label="Toggle incidents"><svg class="ic"><use href="#i-cone"/></svg></button>
+  <button id="lyWx" class="fab on" aria-label="Toggle weather alerts"><svg class="ic"><use href="#i-wx"/></svg></button>
+  <button id="lyCam" class="fab on" aria-label="Toggle cameras"><svg class="ic"><use href="#i-cam"/></svg></button>
+  <button id="lyMe" class="fab on" aria-label="My location"><svg class="ic"><use href="#i-locate"/></svg></button>
 </div>
-<div id="banner"></div>
+
+<div id="banner" role="status"><svg class="ic"><use href="#i-alert"/></svg><span id="bannerTxt"></span></div>
 <div id="sheet"></div>
 
-<div id="vAlerts" class="view"><h2>Alerts &amp; incidents</h2><div id="alertList">Loading…</div></div>
+<main id="vAlerts" class="view">
+  <h1>Alerts</h1>
+  <div id="alertSub" class="dim">Bend to Newport</div>
+  <div id="alertList"></div>
+</main>
 
-<div id="vSettings" class="view">
-  <h2>Settings</h2>
-  <label>TripCheck API key (free from apiportal.odot.state.or.us)</label>
-  <input id="key" type="password" placeholder="Ocp-Apim-Subscription-Key">
-  <label>Proxy URL (browser use only, leave blank in the app)</label>
-  <input id="proxy" type="text" placeholder="https://your-app.vercel.app/api/tripcheck">
-  <div class="row"><button class="btn" id="save">Save &amp; refresh</button></div>
-  <label>Last TripCheck response (debug)</label>
-  <pre id="debug">Nothing fetched yet.</pre>
-  <label>Last camera list response (debug)</label>
-  <pre id="debugCam">Nothing fetched yet.</pre>
-  <p class="dim small">Map data © OpenStreetMap contributors, tiles by OpenFreeMap. Incidents courtesy of ODOT TripCheck. Weather alerts from the National Weather Service. Routing uses the public OSRM demo server, which is for testing only.</p>
-</div>
+<main id="vSettings" class="view">
+  <h1>Settings</h1>
+  <div class="field"><label for="key">TripCheck API key</label><input id="key" type="password" placeholder="Paste your key" autocomplete="off"><div class="hint">Free from apiportal.odot.state.or.us. Stored only on this phone.</div></div>
+  <div class="field"><label for="proxy">Proxy URL (browser only)</label><input id="proxy" type="text" placeholder="Leave blank in the app"></div>
+  <button class="btn primary wide" id="save">Save and refresh</button>
+  <details><summary>Debug: last responses</summary>
+    <div class="hint">Incidents</div><pre id="debug">Nothing fetched yet.</pre>
+    <div class="hint">Cameras</div><pre id="debugCam">Nothing fetched yet.</pre>
+  </details>
+  <p class="dim small">Map data © OpenStreetMap contributors, tiles by OpenFreeMap. Incidents and cameras courtesy of ODOT TripCheck. Weather alerts from the National Weather Service. Routing uses the public OSRM demo server, which is for testing only.</p>
+</main>
 
 <!-- Bottom nav is attached to the screen edge on purpose: no floating menu. -->
 <nav>
-  <button data-v="map" class="on"><span class="i">🗺️</span>Map</button>
-  <button data-v="vAlerts"><span class="i">🚨</span>Alerts</button>
-  <button data-v="vSettings"><span class="i">⚙️</span>Settings</button>
+  <button data-v="map" class="on"><span class="pill"><svg class="ic"><use href="#i-map"/></svg></span><span>Map</span></button>
+  <button data-v="vAlerts"><span class="pill"><svg class="ic"><use href="#i-alert"/></svg></span><span>Alerts</span></button>
+  <button data-v="vSettings"><span class="pill"><svg class="ic"><use href="#i-gear"/></svg></span><span>Settings</span></button>
 </nav>
 
 <script src="vendor/maplibre-gl.js"></script>

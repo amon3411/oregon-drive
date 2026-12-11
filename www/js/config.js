@@ -13,6 +13,7 @@ export const PAN_PAD = 0.6;
 
 // Free vector basemap, no API key. Falls back to plain OpenStreetMap tiles if it can't be reached.
 export const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+export const MAP_STYLE_DARK = "https://tiles.openfreemap.org/styles/dark";   // used when the phone is in dark mode
 export const OSM_STYLE = {
   version: 8,
   sources: { osm: { type: "raster", tileSize: 256, maxzoom: 19, tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], attribution: "© OpenStreetMap contributors" } },
@@ -20,10 +21,12 @@ export const OSM_STYLE = {
 };
 
 export const TC_BASE = "https://api.odot.state.or.us/tripcheck/";
-export const REFRESH_MS = 120000;               // TripCheck incidents refresh about every 2 minutes
+// How often to refresh (only while the app is on screen) and how long cached data is trusted.
+export const POLL = { incidents: 120000, nws: 600000 };
+export const CACHE_TTL = { incidents: 30 * 60000, cameras: 24 * 3600000 };
 export const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";   // public demo server, testing only
 export const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
-export const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active?area=OR";
+export const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active?area=OR&status=actual";
 
 // Quick destinations along the Bend to Newport corridor (US-20 / OR-126 / OR-22).
 export const QUICK = [
