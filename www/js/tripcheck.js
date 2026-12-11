@@ -53,3 +53,54 @@ export async function loadIncidents() {
   const raw = await tcFetch("Incidents");
   return { raw, incidents: normalizeIncidents(raw).filter(x => inRegion(x.lon, x.lat)) };
 }
+
+// ---- Cameras (ODOT CCTV inventory) ----
+// Fields per the ODOT schema: device-id, device-name, latitude, longitude, route-id, milepoint, cctv-url, last-update-time.
+// Path is the best guess from the portal ("Camera Inventory"); the second entry is a fallback spelling.
+export const CAMERA_PATHS = ["Cctv/Inventory", "CCTV/Inventory"];
+
+// Find the first array of objects that look like camera records, wherever it sits in the response.
+function findRecords(raw) {
+  if (Array.isArray(raw) && raw.length && typeof raw[0] === "object") return raw;
+  if (raw && typeof raw === "object") {
+    for (const k in raw) {
+      const v = raw[k];
+      if (Array.isArray(v) && v.length && typeof v[0] === "object") return v;
+      const inner = (v && typeof v === "object") ? findRecords(v) : null;
+      if (inner && inner.length) return inner;
+    }
+  }
+  return [];
+}
+
+export function normalizeCameras(raw) {
+  const out = [];
+  findRecords(raw).forEach((rec, i) => {
+    const get = (...keys) => { for (const k of keys) if (rec[k] !== undefined && rec[k] !== null && rec[k] !== "") return rec[k]; return ""; };
+    const lat = parseFloat(get("latitude", "Latitude", "lat"));
+    const lon = parseFloat(get("longitude", "Longitude", "lon", "lng"));
+    let url = String(get("cctv-url", "cctvUrl", "url") || "").trim();
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    if (!/^https?:\/\//i.test(url)) url = "";
+    url = url.replace(/^http:\/\/(www\.)?tripcheck\.com/i, "https://tripcheck.com");   // the app only loads https images
+    out.push({
+      id: String(get("device-id", "deviceId", "id") || i),
+      name: String(get("device-name", "deviceName", "name") || "Camera"),
+      route: String(get("route-id", "routeId", "hwy-id") || ""),
+      milepoint: String(get("milepoint", "milePoint") || ""),
+      url, lat, lon
+    });
+  });
+  return out;
+}
+
+export async function loadCameras() {
+  let lastErr;
+  for (const path of CAMERA_PATHS) {
+    try {
+      const raw = await tcFetch(path);
+      return { raw, cameras: normalizeCameras(raw).filter(c => inRegion(c.lon, c.lat)) };
+    } catch (e) { lastErr = e; if (e.message === "NO_KEY") throw e; }
+  }
+  throw lastErr;
+}

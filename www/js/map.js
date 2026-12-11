@@ -15,7 +15,7 @@ async function pickStyle() {
   return OSM_STYLE;
 }
 
-export async function createMap({ onIncidentClick, onMapClick }) {
+export async function createMap({ onIncidentClick, onCameraClick, onMapClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
@@ -42,12 +42,17 @@ export async function createMap({ onIncidentClick, onMapClick }) {
     "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
     "circle-color": ["case", ["==", ["get", "kind"], "closure"], "#ff4d4d", "#ff9f1c"] } });
 
+  map.addSource("cam", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "cam", type: "circle", source: "cam", minzoom: 8, paint: {
+    "circle-radius": 6, "circle-color": "#6b7a89", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+
   map.addSource("dest", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "dest", type: "circle", source: "dest", paint: { "circle-radius": 9, "circle-color": "#3ea6ff", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
 
   map.on("click", "inc", ev => onIncidentClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "cam", ev => onCameraClick(ev.features[0].properties, ev.lngLat));
   map.on("click", ev => {
-    if (map.queryRenderedFeatures(ev.point, { layers: ["inc"] }).length) return;
+    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam"] }).length) return;
     onMapClick([ev.lngLat.lng, ev.lngLat.lat]);
   });
   return map;
@@ -59,3 +64,4 @@ export const incidentsGeoJson = list => ({
   type: "FeatureCollection",
   features: list.map(x => ({ type: "Feature", properties: x, geometry: { type: "Point", coordinates: [x.lon, x.lat] } }))
 });
+export const camerasGeoJson = incidentsGeoJson;   // same shape: records with lat/lon

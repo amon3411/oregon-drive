@@ -1,12 +1,12 @@
 import { QUICK, REFRESH_MS, REGION } from "./config.js";
 import { store, state } from "./store.js";
 import { esc, inRegion, haversine, fmtDist, fmtTime, miles } from "./util.js";
-import { loadIncidents } from "./tripcheck.js";
+import { loadIncidents, loadCameras } from "./tripcheck.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
 import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
-import { createMap, map, setData, point, incidentsGeoJson } from "./map.js";
+import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson } from "./map.js";
 
 const $ = id => document.getElementById(id);
 const sheet = $("sheet"), turnEl = $("turn");
@@ -40,6 +40,14 @@ async function refreshIncidents() {
 async function refreshNws() {
   try { const { list, geojson } = await loadNws(); state.nws = list; setData("nws", geojson); }
   catch (e) { state.nws = []; }
+}
+async function refreshCameras() {
+  try {
+    const { raw, cameras } = await loadCameras();
+    $("debugCam").textContent = JSON.stringify(raw, null, 1).slice(0, 3000);
+    state.cameras = cameras;
+    setData("cam", camerasGeoJson(cameras));
+  } catch (e) { state.cameras = []; $("debugCam").textContent = String(e.message || e); }
 }
 async function refreshAll() { await Promise.all([refreshIncidents(), refreshNws()]); renderAlerts(); }
 
@@ -174,20 +182,29 @@ async function boot() {
   $("lyInc").onclick = e => { showInc = !showInc; e.currentTarget.classList.toggle("off", !showInc); map.setLayoutProperty("inc", "visibility", showInc ? "visible" : "none"); };
   $("lyWx").onclick = e => { showWx = !showWx; e.currentTarget.classList.toggle("off", !showWx);
     ["nws-fill", "nws-line"].forEach(l => map.setLayoutProperty(l, "visibility", showWx ? "visible" : "none")); };
+  let showCam = true;
+  $("lyCam").onclick = e => { showCam = !showCam; e.currentTarget.classList.toggle("off", !showCam); map.setLayoutProperty("cam", "visibility", showCam ? "visible" : "none"); };
   $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else banner("Waiting for a location fix…"); };
 
   $("key").value = store.get("tc_key");
   $("proxy").value = store.get("tc_proxy");
-  $("save").onclick = () => { store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim()); show("map"); refreshAll(); };
+  $("save").onclick = () => { store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim()); show("map"); refreshAll(); refreshCameras(); };
 
   await createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><br><span class="dim">${esc(p.detail)}</span>`).addTo(map),
+    onCameraClick: (p, lngLat) => {
+      const img = p.url ? `<img src="${esc(p.url)}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}" alt="${esc(p.name)}" style="width:100%;border-radius:6px;margin-top:6px;background:#000;min-height:80px">` : `<div class="dim">No image link for this camera</div>`;
+      new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
+        .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)} ${p.milepoint ? "· MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small">Camera courtesy of ODOT</div>`).addTo(map);
+    },
     onMapClick: lngLat => setDest(lngLat, "Dropped pin")
   });
 
   refreshAll();
+  refreshCameras();
   setInterval(refreshAll, REFRESH_MS);
+  setInterval(refreshCameras, 6 * 3600 * 1000);   // the camera list only changes daily
 
   const native = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
   if (!native && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

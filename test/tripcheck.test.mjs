@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeIncidents } from "../www/js/tripcheck.js";
+import { normalizeIncidents, normalizeCameras } from "../www/js/tripcheck.js";
 import { inRegion, haversine } from "../www/js/util.js";
 
 test("reads nested lat/lon and text fields", () => {
@@ -25,4 +25,17 @@ test("region covers Bend, Santiam Pass and Newport but not Portland-east or Bois
 test("haversine Bend to Newport is roughly 190 km straight line", () => {
   const d = haversine([-121.3153, 44.0582], [-124.0535, 44.6368]) / 1000;
   assert.ok(d > 180 && d < 230, String(d));
+});
+
+test("reads ODOT camera inventory records", () => {
+  const raw = { CctvInventory: { "organization-information": { "organization-name": "ODOT" }, CCTVInventoryRequest: [
+    { "device-id": 101, "device-name": "US20 at Santiam Pass", latitude: 44.4254, longitude: -121.8667, "route-id": "US20", milepoint: 82.1, "cctv-url": "http://tripcheck.com/RoadCams/cams/Santiam_Pass.jpg" },
+    { "device-id": 102, "device-name": "No coords" } ] } };
+  const cams = normalizeCameras(raw);
+  assert.equal(cams.length, 1);
+  assert.equal(cams[0].name, "US20 at Santiam Pass");
+  assert.equal(cams[0].url, "https://tripcheck.com/RoadCams/cams/Santiam_Pass.jpg");
+});
+test("camera list as a plain array", () => {
+  assert.equal(normalizeCameras([{ "device-id": 1, latitude: "44.0", longitude: "-121.3", "cctv-url": "https://example.com/a.jpg" }]).length, 1);
 });

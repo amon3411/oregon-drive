@@ -7,6 +7,7 @@ export const store = {
 // Shared runtime state.
 export const state = {
   incidents: [],   // { id, lat, lon, title, detail, kind }
+  cameras: [],     // { id, name, route, milepoint, url, lat, lon }
   nws: [],         // { id, headline, severity, area }
   dest: null,      // { lngLat, name }
   route: null,     // OSRM route object
