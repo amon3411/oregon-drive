@@ -1,0 +1,32 @@
+import { OSRM_URL } from "./config.js";
+import { haversine } from "./util.js";
+
+// Driving route from the public OSRM demo server. Swap for a self-hosted router before wider use.
+export async function fetchRoute(from, to) {
+  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true`;
+  const j = await (await fetch(url)).json();
+  if (!j.routes || !j.routes.length) throw new Error("No route found");
+  return j.routes[0];
+}
+
+// Spoken/written text for one OSRM step.
+export function instruction(step) {
+  const m = step.maneuver, onto = step.name ? ` onto ${step.name}` : "", mod = m.modifier || "";
+  switch (m.type) {
+    case "depart": return `Head ${step.name ? "on " + step.name : "out"}`;
+    case "arrive": return "You have arrived";
+    case "roundabout": case "rotary": return `Enter the roundabout and take exit ${m.exit || ""}${onto}`;
+    case "continue": return `Continue ${mod || "straight"}${onto}`;
+    case "merge": return `Merge ${mod}${onto}`;
+    case "on ramp": case "off ramp": return `Take the ramp ${mod}${onto}`;
+    case "fork": return `Keep ${mod}${onto}`;
+    default: return `Turn ${mod}${onto}`.replace("Turn straight", "Continue straight");
+  }
+}
+
+// TripCheck incidents within `meters` of the route line.
+export function incidentsNearRoute(route, incidents, meters = 500) {
+  if (!route) return [];
+  const pts = route.geometry.coordinates.filter((_, i) => i % 5 === 0);
+  return incidents.filter(x => pts.some(p => haversine(p, [x.lon, x.lat]) < meters));
+}

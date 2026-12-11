@@ -1,0 +1,27 @@
+{
+  "name": "oregon-drive",
+  "version": "0.2.0",
+  "description": "Google-Maps-style drive app for Oregon (Bend to Newport first), with ODOT TripCheck and NWS alerts",
+  "scripts": {
+    "build": "node scripts/copy-vendor.js",
+    "dev": "npm run build && node scripts/dev-server.js",
+    "test": "node --test test/*.test.mjs",
+    "sync": "npm run build && cap sync android",
+    "icons": "capacitor-assets generate --android",
+    "apk:debug": "npm run sync && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/geolocation": "^8.2.6",
+    "maplibre-gl": "^4.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.7.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

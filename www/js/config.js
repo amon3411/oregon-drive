@@ -1,0 +1,36 @@
+// Everything you are likely to tweak lives here.
+
+// Service area. Widen this box (west/south/east/north) to expand the app.
+export const REGION = {
+  name: "Bend to Newport",
+  bounds: [[-124.4, 43.55], [-120.6, 45.15]],   // [west, south], [east, north]
+  center: [-122.7, 44.35],
+  zoom: 7.4
+};
+
+// Pan limit: the service area plus a margin.
+export const PAN_PAD = 0.6;
+
+// Free vector basemap, no API key. Falls back to plain OpenStreetMap tiles if it can't be reached.
+export const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+export const OSM_STYLE = {
+  version: 8,
+  sources: { osm: { type: "raster", tileSize: 256, maxzoom: 19, tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], attribution: "© OpenStreetMap contributors" } },
+  layers: [{ id: "osm", type: "raster", source: "osm" }]
+};
+
+export const TC_BASE = "https://api.odot.state.or.us/tripcheck/";
+export const REFRESH_MS = 120000;               // TripCheck incidents refresh about every 2 minutes
+export const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";   // public demo server, testing only
+export const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+export const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active?area=OR";
+
+// Quick destinations along the Bend to Newport corridor (US-20 / OR-126 / OR-22).
+export const QUICK = [
+  { name: "Newport",      lngLat: [-124.0535, 44.6368] },
+  { name: "Bend",         lngLat: [-121.3153, 44.0582] },
+  { name: "Sisters",      lngLat: [-121.5492, 44.2910] },
+  { name: "Santiam Pass", lngLat: [-121.8667, 44.4254] },
+  { name: "Corvallis",    lngLat: [-123.2620, 44.5646] },
+  { name: "Eugene",       lngLat: [-123.0868, 44.0521] }
+];

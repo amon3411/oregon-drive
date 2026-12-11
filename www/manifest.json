@@ -1,0 +1,9 @@
+{
+  "name": "Oregon Drive",
+  "short_name": "OR Drive",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#101418",
+  "theme_color": "#101418",
+  "icons": [{ "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

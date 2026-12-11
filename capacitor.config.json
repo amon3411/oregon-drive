@@ -1,0 +1,9 @@
+{
+  "appId": "app.oregondrive",
+  "appName": "Oregon Drive",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

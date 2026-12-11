@@ -1,0 +1,16 @@
+// Small localStorage wrapper. Storage can throw or come back empty in some WebViews, so every call is guarded.
+export const store = {
+  get(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+};
+
+// Shared runtime state.
+export const state = {
+  incidents: [],   // { id, lat, lon, title, detail, kind }
+  nws: [],         // { id, headline, severity, area }
+  dest: null,      // { lngLat, name }
+  route: null,     // OSRM route object
+  userPos: null,   // [lon, lat]
+  navOn: false,
+  stepIdx: 0
+};
