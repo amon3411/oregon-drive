@@ -3,25 +3,15 @@ import { REGION, PAN_PAD, MAP_STYLE, MAP_STYLE_DARK, OSM_STYLE } from "./config.
 export let map;
 const EMPTY = { type: "FeatureCollection", features: [] };
 const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-// Use the vector basemap (light or dark to match the phone) if it answers quickly, otherwise plain OSM tiles.
-async function pickStyle() {
-  const url = dark() ? MAP_STYLE_DARK : MAP_STYLE;
-  try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 5000);
-    const r = await fetch(url, { signal: ctl.signal });
-    clearTimeout(t);
-    if (r.ok) return url;
-  } catch (e) { /* fall through */ }
-  return OSM_STYLE;
-}
+const last = {};   // last data sent per source, so unchanged refreshes cost nothing
 
 export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onMapClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
-    style: await pickStyle(),
+    style: dark() ? MAP_STYLE_DARK : MAP_STYLE,          // no pre-flight request: errors fall back below
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),   // cap GPU work on very dense screens
+    fadeDuration: 100, refreshExpiredTiles: false,
     center: REGION.center,
     zoom: REGION.zoom,
     maxBounds: [[w - PAN_PAD, s - PAN_PAD], [e + PAN_PAD, n + PAN_PAD]],
@@ -29,7 +19,15 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
     crossSourceCollisions: false      // less label work on a phone
   });
 
-  await new Promise(res => map.on("load", res));
+  // Wait for the map to be usable. If the vector style can't be fetched, switch to plain OpenStreetMap tiles.
+  await new Promise(res => {
+    let fell = false;
+    map.on("load", res);
+    map.on("error", e => {
+      if (fell || map.loaded() || e.sourceId) return;      // tile errors carry a sourceId: ignore those
+      fell = true; map.setStyle(OSM_STYLE); map.once("style.load", res);
+    });
+  });
 
   map.addSource("nws", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "nws-fill", type: "fill", source: "nws", paint: { "fill-color": "#e37400", "fill-opacity": 0.16 } });
@@ -71,7 +69,12 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   return map;
 }
 
-export const setData = (id, data) => { const s = map && map.getSource(id); if (s) s.setData(data || EMPTY); };
+export const setData = (id, data) => {
+  const s = map && map.getSource(id); if (!s) return;
+  const j = JSON.stringify(data || EMPTY);
+  if (last[id] === j) return;
+  last[id] = j; s.setData(data || EMPTY);
+};
 export const point = lngLat => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: lngLat } });
 // Records with lat/lon become map points (used for both incidents and cameras).
 export const incidentsGeoJson = list => ({

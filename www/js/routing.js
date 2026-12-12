@@ -31,3 +31,10 @@ export function incidentsNearRoute(route, incidents, meters = 500) {
   const all = route.geometry.coordinates, pts = all.filter((_, i) => i % 5 === 0).concat([all[all.length - 1]]);
   return incidents.filter(x => pts.some(p => haversine(p, [x.lon, x.lat]) < meters));
 }
+
+// Distance in meters from a point to the nearest vertex of the route (OSRM vertices are dense enough for this).
+export function distToRoute(route, pos) {
+  let best = Infinity;
+  for (const c of route.geometry.coordinates) { const d = haversine(pos, c); if (d < best) best = d; }
+  return best;
+}

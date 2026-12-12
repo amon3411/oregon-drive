@@ -6,7 +6,7 @@ import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
-import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
+import { fetchRoute, instruction, incidentsNearRoute, distToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
@@ -24,11 +24,20 @@ const applyFilter = () => filterIncidents(Object.keys(KINDS).filter(k => !hidden
 
 /* ---------- small UI helpers ---------- */
 function banner(msg) { $("bannerTxt").textContent = msg || ""; $("banner").style.display = msg ? "flex" : "none"; }
-function show(view) {
+function show(view, push = true) {
+  // Each tab is a history entry, so the Android Back button returns to the map instead of closing the app.
+  if (push && view !== "map" && !(history.state && history.state.v === view)) history.pushState({ v: view }, "");
   document.querySelectorAll(".view").forEach(n => n.classList.toggle("on", n.id === view));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
   if (view === "vAlerts") renderAlerts();
 }
+// Debug boxes: raw data is only turned into text when the Debug section is open (it can be large).
+const dbg = {};
+function setDebug(id, v, max = 3000) { dbg[id] = [v, max]; if (document.querySelector("details").open) writeDebug(id); }
+function writeDebug(id) { const [v, max] = dbg[id]; $(id).textContent = (typeof v === "string" ? v : JSON.stringify(v, null, 1)).slice(0, max); }
+// Location messages clear themselves once a fix arrives.
+let locMsg = false;
+function locBanner(msg) { locMsg = true; banner(msg); }
 function say(text) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) { /* ignore */ } }
 
 /* ---------- data refresh (each returns false on failure so polling backs off) ---------- */
@@ -37,20 +46,20 @@ async function refreshIncidents() {
   try { res = await loadIncidents(); }
   catch (e) {
     const why = `${e.name || "Error"}: ${e.message || e}`;
-    $("debug").textContent = "Fetch failed: " + why;
+    setDebug("debug", "Fetch failed: " + why);
     if (e.message === "NO_KEY") banner("Add your TripCheck API key in Settings to see incidents and cameras.");
     else banner("TripCheck request failed (" + why + "). See Settings, Debug.");
     return e.message === "NO_KEY";
   }
   try {
     const { raw, incidents } = res;
-    $("debug").textContent = JSON.stringify(raw, null, 1).slice(0, 4000);
+    setDebug("debug", raw, 4000);
     state.incidents = incidents;
     cacheSet("incidents", incidents);
     record(incidents);
     updatedAt = new Date();
     setData("inc", incidentsGeoJson(incidents));
-    banner(incidents.length === 0 && JSON.stringify(raw).length > 500 ? "TripCheck answered, but the incident format wasn't recognized. See Settings, Debug." : "");
+    banner(incidents.length === 0 && ((raw && raw.incidents) || (Array.isArray(raw) ? raw : [])).length > 0 ? "TripCheck answered, but the incident format wasn't recognized. See Settings, Debug." : "");
     renderAlerts();
     return true;
   } catch (e) {
@@ -62,7 +71,7 @@ async function refreshIncidents() {
 async function refreshNws() {
   try {
     const { list, geojson } = await loadNws();
-    state.nws = list; setData("nws", geojson); renderAlerts();
+    state.nws = list; state.nwsGeo = geojson; setData("nws", geojson); renderAlerts();
     return true;
   } catch (e) { return false; }
 }
@@ -74,27 +83,27 @@ async function refreshCameras(force = false) {
   }
   try {
     const { raw, cameras } = await loadCameras();
-    $("debugCam").textContent = JSON.stringify(raw, null, 1).slice(0, 3000);
+    setDebug("debugCam", raw);
     state.cameras = cameras;
     if (cameras.length) cacheSet("cameras", cameras);
     setData("cam", camerasGeoJson(cameras));
     return true;
-  } catch (e) { $("debugCam").textContent = String(e.message || e); return false; }
+  } catch (e) { setDebug("debugCam", String(e.message || e)); return false; }
 }
 
 async function refreshRwis() {
   try {
     const { debug, list } = await loadRwis();
-    $("debugRw").textContent = JSON.stringify(debug, null, 1);
+    setDebug("debugRw", debug);
     state.rwis = list; setData("rwis", incidentsGeoJson(list)); renderAlerts(); return true;
-  } catch (e) { $("debugRw").textContent = String(e.message || e); return e.message === "NO_KEY" ? true : false; }
+  } catch (e) { setDebug("debugRw", String(e.message || e)); return e.message === "NO_KEY" ? true : false; }
 }
 async function refreshDms() {
   try {
     const { debug, list } = await loadDms();
-    $("debugDms").textContent = JSON.stringify(debug, null, 1);
+    setDebug("debugDms", debug);
     state.dms = list; setData("dms", incidentsGeoJson(list)); renderAlerts(); return true;
-  } catch (e) { $("debugDms").textContent = String(e.message || e); return e.message === "NO_KEY" ? true : false; }
+  } catch (e) { setDebug("debugDms", String(e.message || e)); return e.message === "NO_KEY" ? true : false; }
 }
 
 async function refreshReports() {
@@ -136,6 +145,7 @@ async function loadHereWeather() {
   try { hereWx = await forecastAt(state.userPos && inRegion(...state.userPos) ? state.userPos : BEND); renderAlerts(); } catch (e) { /* offline: card stays hidden */ }
 }
 function renderAlerts() {
+  if (!$("vAlerts").classList.contains("on")) return;      // nothing to draw while the tab is hidden
   const el = $("alertList");
   const counts = {}; state.incidents.forEach(x => counts[x.kind] = (counts[x.kind] || 0) + 1);
   let h = `<div id="kinds">${Object.entries(KINDS).map(([k, n]) => `<button data-k="${k}" class="${hidden.has(k) ? "" : "on"}">${esc(n)}${counts[k] ? " " + counts[k] : ""}</button>`).join("")}</div>`;
@@ -246,8 +256,20 @@ function stopNav() {
   state.navOn = false; turnEl.style.display = "none"; $("speed").style.display = "none"; keepAwake(false);
   try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
 }
+let offCount = 0, lastReroute = 0;
+async function reroute() {
+  lastReroute = Date.now(); offCount = 0;
+  try {
+    say("Rerouting");
+    state.route = await fetchRoute(state.userPos, state.dest.lngLat);
+    state.stepIdx = 1; spoken = {};
+    setData("route", { type: "Feature", properties: {}, geometry: state.route.geometry });
+  } catch (e) { /* keep the old route and try again later */ }
+}
 function navUpdate() {
   if (!state.navOn || !state.userPos) return;
+  // More than ~150 m from the route for 4 fixes in a row: ask for a new route (at most every 15 s).
+  if (distToRoute(state.route, state.userPos) > 150) { if (++offCount >= 4 && Date.now() - lastReroute > 15000) { reroute(); return; } } else offCount = 0;
   const steps = state.route.legs[0].steps;
   while (state.stepIdx < steps.length - 1 && haversine(state.userPos, steps[state.stepIdx].maneuver.location) < 30) state.stepIdx++;
   const s = steps[state.stepIdx]; if (!s) return;
@@ -262,14 +284,15 @@ function navUpdate() {
 function startLocation() {
   watchLocation((pos, c) => {
     state.userPos = pos;
+    if (locMsg) { locMsg = false; banner(""); }
     if (c && c.speed !== null && c.speed !== undefined) $("spdNum").textContent = Math.round(c.speed * 2.23694);   // m/s to mph
     if (!userMarker) {
       const el = document.createElement("div"); el.className = "me";
       userMarker = new maplibregl.Marker({ element: el });
     }
-    userMarker.setLngLat(pos).addTo(map);
+    if (map) userMarker.setLngLat(pos).addTo(map);
     navUpdate();
-  }, () => banner("Location is off. Allow it in Android settings to get directions from where you are."));
+  }, () => locBanner("Location is off. Allow it in Android settings to get directions from where you are."));
 }
 
 /* ---------- search ---------- */
@@ -307,13 +330,13 @@ async function boot() {
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
   toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
-  $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else banner("Waiting for a location fix…"); };
+  $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else locBanner("Waiting for a location fix…"); };
   $("turnEnd").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
   $("key").value = store.get("tc_key");
   $("proxy").value = store.get("tc_proxy");
 
-  await createMap({
+  const mapReady = createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
     onStationClick: (p, lngLat) => {
@@ -325,15 +348,24 @@ async function boot() {
     onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
     onMapClick: lngLat => setDest(lngLat, "Dropped pin")
   });
+  // Debug boxes fill in when opened
+  document.querySelector("details").addEventListener("toggle", e => { if (e.target.open) Object.keys(dbg).forEach(writeDebug); });
+  window.addEventListener("popstate", e => show((e.state && e.state.v) || "map", false));
 
   // Show what we already know instantly, then refresh. Polling pauses while the app is hidden.
   const cachedInc = cacheGet("incidents", CACHE_TTL.incidents);
-  if (cachedInc) { state.incidents = cachedInc; setData("inc", incidentsGeoJson(cachedInc)); }
+  if (cachedInc) state.incidents = cachedInc;
   const incPoll = poll(refreshIncidents, POLL.incidents);
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
-  applyFilter(); loadHereWeather();
+  loadHereWeather();
+  // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
+  await mapReady;
+  setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));
+  setData("rwis", incidentsGeoJson(state.rwis)); setData("dms", incidentsGeoJson(state.dms));
+  if (state.nwsGeo) setData("nws", state.nwsGeo);
+  applyFilter();
 
   const ENDPOINTS = ["Incidents", "Cctv/Inventory", "v2/Rwis/Inventory", "v2/Rwis/Status", "Dms/Inventory", "Dms/Status", "RW/Reports"];
   const showApiInfo = () => {
