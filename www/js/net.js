@@ -2,6 +2,21 @@ import { store } from "./store.js";
 
 // fetch + JSON with a timeout, and an error that carries the HTTP status.
 export async function fetchJson(url, { headers, timeout = 10000, signal } = {}) {
+  // In the Android app, call the native HTTP plugin directly (no browser CORS rules).
+  const C = typeof window !== "undefined" ? window.Capacitor : null;
+  const nativeHttp = C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp;
+  if (nativeHttp) {
+    if (signal && signal.aborted) throw new DOMException("aborted", "AbortError");
+    let r;
+    try {
+      r = await nativeHttp.request({ url, method: "GET", headers: headers || {}, responseType: "json", connectTimeout: timeout, readTimeout: timeout });
+    } catch (e) { throw new Error("Native request failed: " + (e && e.message || e)); }
+    if (signal && signal.aborted) throw new DOMException("aborted", "AbortError");
+    if (r.status < 200 || r.status >= 300) { const e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
+    let d = r.data;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { throw new Error("Reply was not JSON"); } }
+    return d;
+  }
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeout);
   if (signal) signal.addEventListener("abort", () => ctl.abort(), { once: true });
