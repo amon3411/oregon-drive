@@ -1,3 +1,4 @@
+import * as MP from "./places.js";
 import { QUICK, POLL, POLL2, CACHE_TTL, REGION, PASSES } from "./config.js";
 import { store, state } from "./store.js";
 import { esc, inRegion, haversine, fmtDist, fmtTime, miles } from "./util.js";
@@ -295,13 +296,33 @@ function renderAlerts() {
 }
 
 /* ---------- destination and route ---------- */
+let toastT;
+function toast(t) {
+  let el = $("toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; document.body.appendChild(el); }
+  el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2600);
+}
+function drawSaved() { setData("saved", MP.mapPoints(MP.load(store))); }
 function setDest(lngLat, name) {
+  if (state.pickFor) {                                  // choosing a Home / Work address from search
+    const slot = state.pickFor; state.pickFor = null; q.placeholder = "Search here";
+    MP.setSlot(store, slot, name, lngLat); drawSaved(); map.flyTo({ center: lngLat, zoom: 13 });
+    toast(`${slot === "home" ? "Home" : "Work"} set to ${name.split(",")[0]}`); return;
+  }
   state.dest = { lngLat, name }; addRecent(lngLat, name);
   setData("dest", point(lngLat));
   const [first, ...rest] = name.split(",");
   sheet.style.display = "block";
   sheet.innerHTML = `<div class="handle"></div><div class="title">${esc(first)}</div>${rest.length ? `<div class="sub">${esc(rest.slice(0, 3).join(","))}</div>` : ""}
-    <div class="actions"><button class="btn primary" id="goRoute">${icon("nav")}Directions</button><button class="btn" id="clear">Clear</button></div>`;
+    <div class="actions"><button class="btn primary" id="goRoute">${icon("nav")}Directions</button><button class="btn" id="clear">Clear</button></div>
+    <div class="qa"><button id="qaSave" class="lchip ${MP.isSaved(store, lngLat) ? "on" : ""}">${icon("star", "sm")}${MP.isSaved(store, lngLat) ? "Saved" : "Save"}</button><button id="qaHome" class="lchip">${icon("home", "sm")}Set as home</button><button id="qaWork" class="lchip">${icon("work", "sm")}Set as work</button><button id="qaShare" class="lchip">${icon("share", "sm")}Share</button></div>`;
+  $("qaSave").onclick = () => { const on = MP.toggleSaved(store, name, lngLat); drawSaved(); $("qaSave").classList.toggle("on", on); $("qaSave").lastChild.textContent = on ? "Saved" : "Save"; };
+  $("qaHome").onclick = () => { MP.setSlot(store, "home", name, lngLat); drawSaved(); toast("Home set"); };
+  $("qaWork").onclick = () => { MP.setSlot(store, "work", name, lngLat); drawSaved(); toast("Work set"); };
+  $("qaShare").onclick = async () => {
+    const url = MP.shareUrl(name, lngLat), text = `${name.split(",")[0]} ${url}`;
+    try { if (navigator.share) await navigator.share({ title: name.split(",")[0], text, url }); else { await navigator.clipboard.writeText(url); toast("Link copied"); } }
+    catch (e) { if (e.name !== "AbortError") toast(url); }
+  };
   $("goRoute").onclick = getRoute;
   $("clear").onclick = clearAll;
   forecastAt(lngLat).then(w => {
@@ -545,13 +566,34 @@ async function runSearch(submit) {
   } catch (e) { if (e.name !== "AbortError") { results.innerHTML = "<div class='dim'>Search failed. Press Enter to try again.</div>"; results.style.display = "block"; } }
 }
 q.addEventListener("keydown", e => { if (e.key === "Enter" && q.value.trim().length >= 2) { clearTimeout(timer); q.blur(); runSearch(true); } });
-q.addEventListener("focus", () => {
+function focusRows() {
+  const my = MP.load(store), rows = [];
+  const rec = recents(), seen = new Set();
+  my.saved.forEach(s => { seen.add(s.name); rows.push({ ...s, tag: "Saved", ic: "star" }); });
+  rec.filter(r => !seen.has(r.name)).forEach(r => { seen.add(r.name); rows.push({ ...r, tag: "Recent", ic: "pin", rm: 1 }); });
+  QUICK.filter(p => !seen.has(p.name)).forEach(p => rows.push({ ...p, tag: "Popular", ic: "pin" }));
+  return { my, rows };
+}
+function showFocus() {
   if (q.value.trim()) return;
-  const rec = recents(), seen = new Set(rec.map(r => r.name)), rows = [...rec.map(r => ({ ...r, tag: "Recent" })), ...QUICK.filter(p => !seen.has(p.name)).map(p => ({ ...p, tag: "Saved" }))];
-  results.innerHTML = rows.map((r, i) => `<div data-r="${i}"><span>${esc(r.name)}</span><small>${r.tag}</small></div>`).join("");
+  const { my, rows } = focusRows();
+  const slot = (k, label) => my[k] ? `<button data-slot="${k}" class="slot">${icon(k)}<b>${label}</b><small>${esc(my[k].name.split(",")[0])}</small></button>` : `<button data-slot="${k}" data-set="1" class="slot dimslot">${icon(k)}<b>${label}</b><small>Set</small></button>`;
+  results.innerHTML = `<div class="slots">${slot("home", "Home")}${slot("work", "Work")}</div>` +
+    rows.map((r, i) => `<div data-r="${i}" class="rr">${icon(r.ic, "sm")}<span>${esc(r.name)}</span><small>${r.tag}</small>${r.rm ? `<button class="rm" data-rm="${i}" aria-label="Remove">${icon("close", "sm")}</button>` : ""}</div>`).join("");
   results.style.display = "block";
+  results.querySelectorAll("[data-slot]").forEach(n => n.onclick = () => {
+    const k = n.dataset.slot;
+    if (n.dataset.set) { state.pickFor = k; q.value = ""; q.placeholder = `Search for your ${k} address`; results.style.display = "none"; q.focus(); return; }
+    results.style.display = "none"; q.blur(); setDest(my[k].lngLat, my[k].name);
+  });
+  results.querySelectorAll("[data-slot]:not([data-set])").forEach(n => { let t; n.addEventListener("touchstart", () => { t = setTimeout(() => { const k = n.dataset.slot; MP.clearSlot(store, k); drawSaved(); showFocus(); toast(`${k} cleared`); }, 800); }, { passive: true }); ["touchend", "touchmove"].forEach(e => n.addEventListener(e, () => clearTimeout(t), { passive: true })); });
+  results.querySelectorAll("[data-rm]").forEach(n => n.onclick = ev => {
+    ev.stopPropagation(); const r = rows[+n.dataset.rm];
+    store.set("recent", JSON.stringify(recents().filter(x => x.name !== r.name))); showFocus();
+  });
   results.querySelectorAll("[data-r]").forEach(n => n.onclick = () => { const r = rows[+n.dataset.r]; results.style.display = "none"; q.value = r.name.split(",")[0]; q.blur(); setDest(r.lngLat, r.name); });
-});
+}
+q.addEventListener("focus", showFocus);
 q.addEventListener("input", () => {
   clearTimeout(timer);
   if (q.value.trim().length < 2) { results.style.display = "none"; return; }
@@ -587,6 +629,7 @@ async function boot() {
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
     onFoundClick: i => { if (cat) pickFound(i); },
+    onSavedClick: (i, kind) => { const my = MP.load(store), s = kind === "home" ? my.home : kind === "work" ? my.work : my.saved[i]; if (s && !state.navOn) setDest(s.lngLat, s.name); },
     onPoiClick: (p, lngLat) => {
       const pop = new maplibregl.Popup().setLngLat(lngLat)
         .setHTML(`<b>${esc(p.name || p.label)}</b><div class="dim small">${esc(p.label)}</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
@@ -631,6 +674,7 @@ async function boot() {
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
   await mapReady;
+  drawSaved();
   map.on("dragend", () => { if (cat && catCenter && haversine(catCenter, [map.getCenter().lng, map.getCenter().lat]) > 1500) $("areaBtn").style.display = "block"; });
   map.on("dragstart", ev => { if (state.navOn && ev.originalEvent) { follow = false; $("recenter").style.display = "flex"; } });
   setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));

@@ -233,10 +233,26 @@ def speed_badge(pw):
     ok(a.page.evaluate("!document.body.classList.contains('nospeed')"), "Speed chip should bring it back")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def saved_places(pw):
+    net = Net(); a = App(pw, net)
+    a.route_to_sisters()
+    a.page.click("#clear"); a.page.wait_for_timeout(200)
+    # star a place and set home from the sheet
+    a.page.click("#q"); a.page.wait_for_timeout(200)
+    a.page.locator("#results [data-r]", has_text="Bend").first.click(); a.page.wait_for_timeout(500)
+    a.page.click("#qaSave"); a.page.click("#qaHome"); a.page.wait_for_timeout(200)
+    a.page.click("#clear"); a.page.click("#q"); a.page.wait_for_timeout(200)
+    ok("Home" in a.text("#results") and "Bend" in a.text("#results .slots"), "home shortcut should show Bend")
+    ok(a.page.locator('#results .rr', has_text="Saved").count() >= 1, "starred place should be listed as Saved")
+    a.shot("saved")
+    a.page.click('[data-slot="home"]'); a.page.wait_for_timeout(500)
+    ok(a.visible("#goRoute"), "tapping Home should set it as the destination")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

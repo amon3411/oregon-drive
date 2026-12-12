@@ -6,7 +6,7 @@ const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme
 let baseLayers = [];
 const last = {};   // last data sent per source, so unchanged refreshes cost nothing
 
-export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick, onPoiClick, onFoundClick }) {
+export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick, onPoiClick, onFoundClick, onSavedClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
@@ -70,11 +70,17 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.addLayer({ id: "found", type: "circle", source: "found", paint: {
     "circle-radius": 9, "circle-color": "#ea4335", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
 
+  map.addSource("saved", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "saved", type: "circle", source: "saved", paint: {
+    "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2.5,
+    "circle-color": ["match", ["get", "kind"], "home", "#1a73e8", "work", "#1a73e8", "#f9ab00"] } });
+
   map.addSource("dest", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "dest", type: "circle", source: "dest", paint: { "circle-radius": 9, "circle-color": "#d93025", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
 
   map.on("click", "inc", ev => onIncidentClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "cam", ev => onCameraClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "saved", ev => onSavedClick && onSavedClick(+ev.features[0].properties.i, ev.features[0].properties.kind));
   map.on("click", "found", ev => onFoundClick && onFoundClick(+ev.features[0].properties.i));
   map.on("click", "poi", ev => onPoiClick && onPoiClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "rwis", ev => onStationClick(ev.features[0].properties, ev.lngLat));
@@ -85,7 +91,7 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   const cancel = () => { clearTimeout(hold); hold = null; };
   const begin = ev => {
     cancel(); const at = ev.point, lngLat = ev.lngLat;
-    if (map.queryRenderedFeatures(at, { layers: ["inc", "cam", "rwis", "dms", "poi", "found", "routealt-hit"] }).length) return;
+    if (map.queryRenderedFeatures(at, { layers: ["inc", "cam", "rwis", "dms", "poi", "found", "saved", "routealt-hit"] }).length) return;
     hold = setTimeout(() => { hold = null; try { navigator.vibrate && navigator.vibrate(35); } catch (e) { /* ignore */ } onMapClick([lngLat.lng, lngLat.lat]); }, 600);
     map._holdFrom = at;
   };
