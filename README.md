@@ -1,6 +1,6 @@
 # Oregon Drive
 
-A Google-Maps-style drive app for Oregon, starting with the **Bend to Newport** corridor (US-20 / OR-126 / OR-22).
+A Google-Maps-style drive app for Oregon, starting with the **Bend, Eugene and Newport** area (US-20 / OR-126 / OR-22).
 It shows live ODOT TripCheck incidents and National Weather Service alerts, finds routes, warns you about incidents
 near your route, and gives spoken turn-by-turn directions.
 

@@ -2,7 +2,7 @@
 
 // Service area. Widen this box (west/south/east/north) to expand the app.
 export const REGION = {
-  name: "Bend to Newport",
+  name: "Bend, Eugene and Newport",
   bounds: [[-124.4, 43.55], [-120.6, 45.15]],   // [west, south], [east, north]
   center: [-122.7, 44.35],
   zoom: 7.4
