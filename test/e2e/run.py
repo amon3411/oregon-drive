@@ -97,6 +97,14 @@ def boot(pw):
     ok("crash" in a.text("#vAlerts").lower(), "incident missing from Alerts")
     a.shot("boot-alerts"); a.close()
 
+def settings_links(pw):
+    net = Net(); a = App(pw, net)
+    a.page.click('nav button[data-v="vSettings"]'); a.page.wait_for_timeout(300)
+    hrefs = a.page.eval_on_selector_all("#vSettings .hint a", "els => els.map(e => e.href + '|' + e.target)")
+    ok(any(h.startswith("https://apiportal.odot.state.or.us/") and h.endswith("|_blank") for h in hrefs), f"ODOT portal link missing: {hrefs}")
+    ok(any("eia.gov/opendata" in h for h in hrefs), f"EIA link missing: {hrefs}")
+    a.shot("settings"); a.close()
+
 def tripcheck_error(pw):
     net = Net(); net.tc_status = 500; a = App(pw, net)
     a.page.click('nav button[data-v="vSettings"]'); a.page.wait_for_timeout(300)
@@ -193,7 +201,7 @@ def gas_prices(pw):
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]
