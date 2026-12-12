@@ -454,9 +454,13 @@ function renderRouteSheet() {
       <button id="optBtn" class="rb" aria-label="Trip options">${icon("sliders")}</button>
       <button id="shareRoute" class="rb" aria-label="Share trip">${icon("share")}</button>
       <button id="clear" class="rb" aria-label="Close directions">${icon("close")}</button></div></div>
-    ${list.length > 1 ? `<div class="routes" role="tablist">${list.map((y, k) => `<button role="tab" aria-selected="${k === i}" data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span></button>`).join("")}</div>` : ""}
+    ${list.length > 1 ? `<div class="routes" role="tablist">${list.map((y, k) => `<button role="tab" aria-selected="${k === i}" data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span><span class="dg dg-${y.danger.level}">${y.danger.label}</span></button>`).join("")}</div>` : ""}
     <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi)</span></div>
     <div class="sub">Arrive at ${arrive}${viaOf(r) ? " · via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
+    <div class="drate dg-${x.danger.level}" role="group" aria-label="Danger rating: ${x.danger.label}, ${x.danger.score} out of 100">
+      <div class="dtop"><b>${x.danger.label}</b><span>${x.danger.score}/100</span></div>
+      <div class="dbar" aria-hidden="true"><i style="width:${Math.max(4, x.danger.score)}%"></i></div>
+      <small>${x.danger.reasons.length ? esc(x.danger.reasons.slice(0, 3).join(" · ")) : "Nothing reported on this route right now"}. Based on live TripCheck data, not a forecast.</small></div>
     <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
     ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop ${k + 1}">${icon("close", "sm")}</button></div>`).join("")}
     <div class="qa along" role="group" aria-label="Search along the route"><span class="dim small">Along the route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
@@ -495,7 +499,7 @@ function drawRouteLabels() {
   if (!state.routes || state.navOn) return;
   state.routes.forEach((x, k) => {
     const c = x.route.geometry.coordinates, at = c[Math.floor(c.length * (0.35 + 0.15 * k))] || c[Math.floor(c.length / 2)];
-    const el = document.createElement("button"); el.className = "rlabel" + (k === state.routeIdx ? " sel" : ""); el.textContent = fmtTime(x.route.duration);
+    const el = document.createElement("button"); el.className = "rlabel dg-" + x.danger.level + (k === state.routeIdx ? " sel" : ""); el.textContent = fmtTime(x.route.duration);
     el.setAttribute("aria-label", `Route ${k + 1}, ${fmtTime(x.route.duration)}`); el.onclick = ev => { ev.stopPropagation(); selectRoute(k, false); };
     routeLabels.push(new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map));
   });

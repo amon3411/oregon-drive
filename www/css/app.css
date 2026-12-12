@@ -341,3 +341,17 @@ body.searching #search{z-index:40}
 .pc .pl{padding:2px 0}
 .pc .pl+.pl{border-top:1px dashed var(--line);padding-top:4px}
 .maplibregl-popup-content{border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
+
+/* Route danger rating */
+.dg-low{--dg:var(--green,#188038)} .dg-moderate{--dg:var(--warn)} .dg-high{--dg:#d93025} .dg-severe{--dg:var(--bad)}
+.routes button .dg{display:block;margin-top:2px;font-weight:500;color:var(--dg)}
+.routes button.on .dg{color:var(--dg)}
+.drate{margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--line)}
+.drate .dtop{display:flex;justify-content:space-between;align-items:baseline;font-size:14px}
+.drate .dtop b{color:var(--dg);font-weight:500}
+.drate .dtop span{color:var(--dim);font-size:13px}
+.drate .dbar{height:6px;margin:6px 0;border-radius:3px;background:var(--line);overflow:hidden}
+.drate .dbar i{display:block;height:100%;border-radius:3px;background:var(--dg)}
+.drate small{display:block;color:var(--dim);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.rlabel{border-bottom:3px solid var(--dg,transparent)}
+@media (forced-colors:active){.drate .dbar i{background:Highlight}}

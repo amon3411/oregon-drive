@@ -126,6 +126,9 @@ def search(pw):
 def route_choices(pw):
     net = Net(); a = App(pw, net); a.route_to_sisters()
     ok(a.page.locator(".routes button").count() == 2, "expected two route choices")
+    ok(a.page.locator(".routes button .dg").count() == 2, "each route needs a danger label")
+    ok("/100" in a.text(".drate") and "risk" in a.text(".drate").lower(), "danger meter missing: " + a.text(".drate"))
+    ok(a.page.locator(".rlabel.dg-low, .rlabel.dg-moderate, .rlabel.dg-high, .rlabel.dg-severe").count() >= 1, "map bubbles lack danger class")
     a.shot("routes"); a.close()
 
 def drive(pw):

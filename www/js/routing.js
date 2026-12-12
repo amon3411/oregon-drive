@@ -58,7 +58,25 @@ export function scoreRoute(route, ctx) {
   const chains = near(ctx.reports.filter(s => s.chains), 4000).length > 0;
   const penaltyMin = (closure ? 180 : 0) + Math.min(crash, 3) * 8 + Math.min(work, 4) * 3 + Math.min(wx, 3) * 2 +
     Math.min(icy, 3) * 4 + (chains ? 20 : 0) + Math.min(Math.max(other, 0), 5);
-  return { closure, crash, work, wx, icy, chains, incidents: inc.length, penaltyMin, total: route.duration / 60 + penaltyMin };
+  const danger = dangerRating({ closure, crash, work, wx, icy, chains, other: Math.max(other, 0) });
+  return { closure, crash, work, wx, icy, chains, incidents: inc.length, penaltyMin, danger, total: route.duration / 60 + penaltyMin };
+}
+
+// Danger rating 0-100 from what live data reports on the route (not a prediction of crashes).
+// Returns { score, level: low|moderate|high|severe, label, reasons: [text, ...] } with the biggest contributors first.
+export function dangerRating(f) {
+  const parts = [
+    [f.closure ? 60 : 0, "Road closure"],
+    [Math.min(f.crash, 3) * 15, `${f.crash} crash${f.crash > 1 ? "es" : ""}`],
+    [f.chains ? 25 : 0, "Chain or traction rules"],
+    [Math.min(f.icy, 3) * 8, `Freezing at ${f.icy} station${f.icy > 1 ? "s" : ""}`],
+    [Math.min(f.wx, 3) * 6, `${f.wx} weather alert${f.wx > 1 ? "s" : ""}`],
+    [Math.min(f.work, 4) * 4, `${f.work} road work zone${f.work > 1 ? "s" : ""}`],
+    [Math.min(f.other, 5), "Other incidents"]
+  ].filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]);
+  const score = Math.min(100, parts.reduce((t, x) => t + x[0], 0));
+  const level = score < 10 ? "low" : score < 30 ? "moderate" : score < 60 ? "high" : "severe";
+  return { score, level, label: { low: "Low risk", moderate: "Moderate risk", high: "High risk", severe: "Severe risk" }[level], reasons: parts.map(x => x[1]) };
 }
 
 // Best first (lowest total), each flagged if it is also the quickest by drive time alone.

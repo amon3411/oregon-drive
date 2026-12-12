@@ -230,3 +230,17 @@ test("sign and report text becomes readable", () => {
   assert.deepEqual(f.map(x => x[0]), ["Road", "Weather", "Rules"]);
   assert.ok(f.every(x => !/[<>]/.test(x[1])));
 });
+
+import { dangerRating } from "../www/js/routing.js";
+test("danger rating: clear route is low, closure is severe, reasons ordered", () => {
+  const none = { closure: false, crash: 0, work: 0, wx: 0, icy: 0, chains: false, other: 0 };
+  assert.equal(dangerRating(none).level, "low");
+  assert.equal(dangerRating(none).score, 0);
+  assert.deepEqual(dangerRating(none).reasons, []);
+  assert.equal(dangerRating({ ...none, closure: true }).level, "severe");
+  const mid = dangerRating({ ...none, chains: true, icy: 2, work: 1 });
+  assert.equal(mid.level, "high");
+  assert.equal(mid.reasons[0], "Chain or traction rules");
+  assert.equal(dangerRating({ ...none, work: 2 }).level, "low");
+  assert.equal(dangerRating({ closure: true, crash: 9, work: 9, wx: 9, icy: 9, chains: true, other: 9 }).score, 100);
+});
