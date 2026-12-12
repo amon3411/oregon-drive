@@ -5,17 +5,19 @@ import { fetchJson } from "./net.js";
 let preferred = 0;
 // Ask the routing servers in turn. A server that errors (403, timeout, bad reply) is skipped; the last good one is tried first.
 async function osrm(path, query, timeout) {
-  let err;
+  let err; const tried = [];
+  // OSM-run servers refuse anonymous clients; the Android HTTP stack sends a generic agent, so identify the app.
+  const headers = { "User-Agent": "OregonDrive/0.2 (+https://github.com/amon3411/oregon-drive)" };
   for (let n = 0; n < OSRM_URLS.length; n++) {
     const k = (preferred + n) % OSRM_URLS.length;
     try {
-      const j = await fetchJson(`${OSRM_URLS[k]}${path}${query}`, { timeout });
+      const j = await fetchJson(`${OSRM_URLS[k]}${path}${query}`, { timeout, headers });
       if (j && j.routes && j.routes.length) { preferred = k; return j; }
       err = err || new Error(j && j.code === "NoRoute" ? "No route found" : "No route found");
-    } catch (e) { err = e; }
+    } catch (e) { err = e; tried.push(`${new URL(OSRM_URLS[k]).hostname}: ${e.status ? "HTTP " + e.status : e.message}`); }
   }
   const status = err && err.status;
-  throw status ? new Error(`The routing service refused the request (HTTP ${status}). Try again in a minute.`) : err || new Error("No route found");
+  throw status ? new Error(`The routing service refused the request (HTTP ${status}). Try again in a minute. [${tried.join("; ")}]`) : err || new Error("No route found");
 }
 const pathOf = (pts) => pts.map(c => `${c[0]},${c[1]}`).join(";");
 
