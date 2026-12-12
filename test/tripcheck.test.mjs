@@ -134,3 +134,21 @@ test("hazards are found on long straight segments with sparse vertices", () => {
   const h = hazardsAhead(route, [-120.99, 44], inc, 12000, 300);
   assert.equal(h.length, 1); assert.equal(h[0].inc.id, "a");   // the one behind the car is ignored
 });
+
+import { classifyPoi, parsePois, query } from "../www/js/poi.js";
+import { categoryTag } from "../www/js/search.js";
+test("OSM elements become cameras and places", () => {
+  assert.equal(classifyPoi({ type: "node", id: 1, lon: -121.3, lat: 44.05, tags: { man_made: "surveillance", "surveillance:type": "ALPR", manufacturer: "Flock Safety" } }).kind, "alpr");
+  assert.equal(classifyPoi({ type: "node", id: 2, lon: -121.3, lat: 44.05, tags: { highway: "speed_camera", maxspeed: "35" } }).name, "Speed camera (35)");
+  const f = classifyPoi({ type: "way", id: 3, center: { lon: -121.31, lat: 44.06 }, tags: { amenity: "fuel", brand: "Shell" } });
+  assert.deepEqual([f.kind, f.name, f.id], ["fuel", "Shell", "w3"]);
+  assert.equal(classifyPoi({ type: "node", id: 4, lon: 1, lat: 1, tags: { shop: "bakery" } }), null);
+  assert.equal(parsePois({ elements: [{ type: "node", id: 5, lon: -121, lat: 44, tags: { railway: "level_crossing" } }] })[0].kind, "xing");
+  assert.match(query("1,2,3,4"), /ALPR[\s\S]*fuel[\s\S]*level_crossing/);
+});
+test("category words map to OSM tags, brands do not", () => {
+  assert.equal(categoryTag("Gas"), "amenity:fuel");
+  assert.equal(categoryTag("coffee shop"), "amenity:cafe");
+  assert.equal(categoryTag("McDonald's"), "");
+  assert.equal(categoryTag("Safeway"), "");
+});

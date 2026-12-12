@@ -27,6 +27,7 @@
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9Z"/><path d="M17 9l4 6M21 9l-4 6"/></symbol>
     <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></symbol>
     <symbol id="i-turn" viewBox="0 0 24 24"><path d="M7 20v-8a3 3 0 0 1 3-3h7M13 5l4 4-4 4"/></symbol>
     <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 18 18 6"/></symbol>
     <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 9v7"/></symbol>
@@ -57,9 +58,11 @@
   <button id="lyWx" class="fab on" aria-label="Toggle weather alerts"><svg class="ic"><use href="#i-wx"/></svg></button>
   <button id="lyCam" class="fab on" aria-label="Toggle cameras"><svg class="ic"><use href="#i-cam"/></svg></button>
   <button id="lyRw" class="fab on" aria-label="Toggle road stations and signs"><svg class="ic"><use href="#i-temp"/></svg></button>
+  <button id="lyPoi" class="fab" aria-label="Cameras and places"><svg class="ic"><use href="#i-pin"/></svg></button>
   <button id="lyMe" class="fab on" aria-label="My location"><svg class="ic"><use href="#i-locate"/></svg></button>
 </div>
 
+<div id="poiPanel"><b>Show on map</b><div id="poiChips"></div><div class="small dim" id="poiNote"></div></div>
 <div id="hazard" role="alert"><svg class="ic"><use href="#i-alert"/></svg><span id="hazardTxt"></span></div>
 <button id="recenter" class="btn primary"><svg class="ic"><use href="#i-locate"/></svg>Recenter</button>
 <div id="driveBar">

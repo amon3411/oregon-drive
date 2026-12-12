@@ -11,6 +11,7 @@ import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
 import { speedLimitAt } from "./speedlimit.js";
+import { loadPois, poiGeoJson, POI_KINDS } from "./poi.js";
 import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
 import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
@@ -48,6 +49,22 @@ function arrowDeg(m) {
   return { "uturn": 180, "sharp right": 135, "right": 90, "slight right": 45, "straight": 0, "slight left": -45, "left": -90, "sharp left": -135 }[mod] || 0;
 }
 let follow = true;
+// Cameras and places (OpenStreetMap). Which kinds are shown is remembered; camera kinds also drive spoken warnings.
+let pois = [];
+const DEFAULT_KINDS = ["alpr", "speed", "red"];
+let poiKinds = (() => { try { return JSON.parse(store.get("poi_kinds")) || DEFAULT_KINDS; } catch (e) { return DEFAULT_KINDS; } })();
+function showPois() { setData("poi", poiGeoJson(pois, poiKinds)); }
+async function refreshPois() {
+  try { pois = await loadPois(); showPois(); $("poiNote").textContent = pois.length ? "" : "No places found."; return true; }
+  catch (e) { $("poiNote").textContent = "Couldn't load places (" + (e.message || e) + "). Will retry."; return false; }
+}
+function renderPoiPanel() {
+  $("poiChips").innerHTML = Object.entries(POI_KINDS).map(([k, v]) => `<button data-k="${k}" class="${poiKinds.includes(k) ? "on" : ""}"><i style="background:${v.color}"></i>${v.label}</button>`).join("");
+  $("poiChips").querySelectorAll("button").forEach(b => b.onclick = () => {
+    const k = b.dataset.k; poiKinds = poiKinds.includes(k) ? poiKinds.filter(x => x !== k) : [...poiKinds, k];
+    store.set("poi_kinds", JSON.stringify(poiKinds)); renderPoiPanel(); showPois();
+  });
+}
 
 /* ---------- data refresh (each returns false on failure so polling backs off) ---------- */
 async function refreshIncidents() {
@@ -320,9 +337,13 @@ const HAZ = { crash: "Crash", closure: "Road closed", police: "Police activity",
 function hazardCheck() {
   const all = state.incidents.filter(x => x.kind !== "work" && x.kind !== "incident");
   const ahead = hazardsAhead(state.route, state.userPos, all, 12000, 300).filter(h => h.dist > 100);
+  // Mapped cameras and rail crossings the driver has switched on: warn within about half a mile.
+  const warn = pois.filter(x => poiKinds.includes(x.kind) && POI_KINDS[x.kind].alert);
+  for (const h of hazardsAhead(state.route, state.userPos, warn, 800, 40)) if (h.dist > 30) ahead.push({ inc: { id: h.inc.id, kind: h.inc.kind, label: POI_KINDS[h.inc.kind].alert.replace(" ahead", "") }, dist: h.dist });
+  ahead.sort((a, b) => a.dist - b.dist);
   const el = $("hazard");
   if (!ahead.length) { el.style.display = "none"; return; }
-  const h = ahead[0], label = HAZ[h.inc.kind] || "Incident";
+  const h = ahead[0], label = h.inc.label || HAZ[h.inc.kind] || "Incident";
   $("hazardTxt").textContent = `${label} ahead in ${fmtDist(h.dist)}`;
   el.style.display = "flex";
   if (!hazSpoken[h.inc.id] && h.dist < 8000) { hazSpoken[h.inc.id] = 1; say(`${label} ahead in ${fmtDist(h.dist)}`); }
@@ -423,8 +444,8 @@ async function runSearch(submit) {
   if (searchCtl) searchCtl.abort();          // drop the previous request if still running
   searchCtl = new AbortController();
   try {
-    const found = await searchPlaces(q.value, searchCtl.signal, { submit });
-    results.innerHTML = found.map((p, i) => `<div data-i="${i}">${esc(p.name)}</div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
+    const found = await searchPlaces(q.value, searchCtl.signal, { submit, near: state.userPos || (map ? [map.getCenter().lng, map.getCenter().lat] : null) });
+    results.innerHTML = found.map((p, i) => `<div data-i="${i}"><span>${esc(p.name)}</span><small>${miles(p.dist).toFixed(p.dist < 16000 ? 1 : 0)} mi</small></div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
     results.style.display = "block";
     results.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
       const p = found[+n.dataset.i]; results.style.display = "none"; q.value = p.name.split(",")[0];
@@ -465,6 +486,11 @@ async function boot() {
   const mapReady = createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
+    onPoiClick: (p, lngLat) => {
+      const pop = new maplibregl.Popup().setLngLat(lngLat)
+        .setHTML(`<b>${esc(p.name || p.label)}</b><div class="dim small">${esc(p.label)}</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
+      setTimeout(() => { const b = document.getElementById("poiGo"); if (b) b.onclick = () => { pop.remove(); setDest([lngLat.lng, lngLat.lat], p.name || p.label); }; }, 0);
+    },
     onStationClick: (p, lngLat) => {
       const s = (p.kind === "dms" ? state.dms : state.rwis).find(x => String(x.id) === String(p.id));
       if (!s) return;
@@ -486,11 +512,15 @@ async function boot() {
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
+  poll(refreshPois, 24 * 3600 * 1000);
+  renderPoiPanel();
+  $("lyPoi").onclick = e => { const on = $("poiPanel").style.display !== "block"; $("poiPanel").style.display = on ? "block" : "none"; e.currentTarget.classList.toggle("on", on); };
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
   await mapReady;
   map.on("dragstart", ev => { if (state.navOn && ev.originalEvent) { follow = false; $("recenter").style.display = "flex"; } });
   setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));
+  showPois();
   setData("rwis", incidentsGeoJson(state.rwis)); setData("dms", incidentsGeoJson(state.dms));
   if (state.nwsGeo) setData("nws", state.nwsGeo);
   applyFilter();

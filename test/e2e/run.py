@@ -31,14 +31,21 @@ NOMI = [{"display_name": "Bend, Oregon", "lon": "-121.31", "lat": "44.06"}]
 
 class Net:
     """Records which outside services the app called, and lets a test change what they return."""
-    def __init__(self): self.hits = []; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]
+    def __init__(self): self.hits = []; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]; self.photon = PHOTON
     def handler(self, r):
         u = r.request.url; self.hits.append(u)
         if "odot.state" in u:
             if self.tc_status != 200: return r.fulfill(status=self.tc_status, body="{}")
             return r.fulfill(json=self.inc if "Incidents" in u and "Metadata" not in u else {})
         if "osrm" in u: return r.fulfill(json={"routes": self.routes})
-        if "photon" in u: return r.fulfill(json=PHOTON)
+        if "overpass" in u:
+            if "ALPR" in u or "speed_camera" in u:
+                p = lerp(0.52)    # a speed camera on the route, a gas station in town
+                return r.fulfill(json={"elements": [
+                    {"type": "node", "id": 9, "lon": p[0], "lat": p[1], "tags": {"highway": "speed_camera", "maxspeed": "45"}},
+                    {"type": "node", "id": 10, "lon": A[0] + 0.01, "lat": A[1], "tags": {"amenity": "fuel", "name": "Test Gas"}}]})
+            return r.fulfill(json={"elements": []})
+        if "photon" in u: return r.fulfill(json=self.photon)
         if "nominatim" in u: return r.fulfill(json=NOMI)
         return r.abort()
     def count(self, s): return sum(1 for h in self.hits if s in h)
@@ -116,10 +123,37 @@ def drive(pw):
     ok(net.count("osrm") > before, "going off route should ask for a new route")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def places_layer(pw):
+    net = Net(); a = App(pw, net)
+    ok(net.count("overpass") >= 1, "places should load from Overpass")
+    a.page.click("#lyPoi"); a.page.wait_for_timeout(300)
+    ok(a.visible("#poiPanel") and "Speed cameras" in a.text("#poiPanel"), "places panel missing")
+    n = a.page.evaluate("JSON.parse(localStorage.getItem('cache:pois2')).v.length")
+    ok(n == 2, f"expected 2 cached places, got {n}")
+    a.shot("places-panel"); a.close()
+
+def camera_warning(pw):
+    net = Net(); a = App(pw, net, at=lerp(0.3)); a.route_to_sisters()
+    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(1000)
+    a.gps(lerp(0.34)); a.gps(lerp(0.5))
+    ok("Speed camera" in a.text("#hazardTxt"), "speed camera warning missing: " + a.text("#hazardTxt"))
+    ok(not a.errors, f"JS errors: {a.errors}"); a.shot("camera-warning"); a.close()
+
+def brand_search(pw):
+    net = Net()
+    far = {"geometry": {"coordinates": [-122.9, 44.9]}, "properties": {"name": "McDonald's", "city": "Salem"}}
+    near = {"geometry": {"coordinates": [-121.32, 44.06]}, "properties": {"name": "McDonald's", "city": "Bend"}}
+    net.photon = {"features": [far, near]}
+    a = App(pw, net)
+    a.page.fill("#q", "mcdonalds"); a.page.wait_for_timeout(900)
+    first = a.page.locator("#results [data-i]").first.inner_text()
+    ok("Bend" in first and "mi" in first, "nearest McDonald's should come first with a distance, got: " + first)
+    a.shot("brand-search"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, dark_mode]
+SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]
