@@ -10,6 +10,36 @@ export async function fetchRoute(from, to) {
   return j.routes[0];
 }
 
+// Up to 3 alternatives in one request. The public demo may return fewer.
+export async function fetchRoutes(from, to) {
+  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true&alternatives=3`;
+  const j = await fetchJson(url, { timeout: 25000 });
+  if (!j.routes || !j.routes.length) throw new Error("No route found");
+  return j.routes;
+}
+
+// "Smart" score: drive time in minutes plus an allowance for what live data says is on the way.
+// A closure is treated as a route you should not take; the rest add minutes of delay or risk.
+export function scoreRoute(route, ctx) {
+  const near = (list, m) => incidentsNearRoute(route, list, m);
+  const inc = near(ctx.incidents, 500), n = k => inc.filter(x => x.kind === k).length;
+  const closure = n("closure") > 0, crash = n("crash"), work = n("work"), wx = n("weather");
+  const other = inc.length - (closure ? n("closure") : 0) - crash - work - wx;
+  const icy = near(ctx.rwis.filter(s => s.icy), 3000).length;
+  const chains = near(ctx.reports.filter(s => s.chains), 4000).length > 0;
+  const penaltyMin = (closure ? 180 : 0) + Math.min(crash, 3) * 8 + Math.min(work, 4) * 3 + Math.min(wx, 3) * 2 +
+    Math.min(icy, 3) * 4 + (chains ? 20 : 0) + Math.min(Math.max(other, 0), 5);
+  return { closure, crash, work, wx, icy, chains, incidents: inc.length, penaltyMin, total: route.duration / 60 + penaltyMin };
+}
+
+// Best first (lowest total), each flagged if it is also the quickest by drive time alone.
+export function rankRoutes(routes, ctx) {
+  const scored = routes.map(route => ({ route, ...scoreRoute(route, ctx) }));
+  const quickest = Math.min(...routes.map(x => x.duration));
+  scored.forEach(s => { s.fastest = s.route.duration === quickest; });
+  return scored.sort((a, b) => a.total - b.total);
+}
+
 // Spoken/written text for one OSRM step.
 export function instruction(step) {
   const m = step.maneuver, onto = step.name ? ` onto ${step.name}` : "", mod = m.modifier || "";

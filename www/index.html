@@ -57,7 +57,11 @@
   <button id="lyMe" class="fab on" aria-label="My location"><svg class="ic"><use href="#i-locate"/></svg></button>
 </div>
 
-<div id="speed" aria-label="Speed"><b id="spdNum">0</b><span>mph</span></div>
+<div id="driveBar">
+  <div><div class="eta"><b id="dbTime"></b><span id="dbSub"></span></div><div class="sub" id="dbVia"></div></div>
+  <button class="btn danger" id="dbExit">Exit</button>
+</div>
+<div id="speed" aria-label="Speed"><b id="spdNum">0</b><span>mph</span><i id="limit" aria-label="Speed limit"></i></div>
 <div id="banner" role="status"><svg class="ic"><use href="#i-alert"/></svg><span id="bannerTxt"></span></div>
 <div id="sheet"></div>
 

@@ -6,10 +6,11 @@ import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
-import { fetchRoute, instruction, incidentsNearRoute, distToRoute } from "./routing.js";
+import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
+import { speedLimitAt } from "./speedlimit.js";
 import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
 import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
@@ -200,7 +201,7 @@ function setDest(lngLat, name) {
 
 function clearAll() {
   stopNav(); state.dest = null; state.route = null; sheet.style.display = "none"; $("q").value = "";
-  setData("dest"); setData("route");
+  setData("dest"); setData("route"); setData("routealt"); state.routes = null;
 }
 
 async function getOrigin() {
@@ -209,52 +210,92 @@ async function getOrigin() {
   return state.userPos && inRegion(...state.userPos) ? state.userPos : BEND;   // outside the service area: start from Bend so it's testable anywhere
 }
 
+const viaOf = r => (r.legs[0].steps.filter(x => x.name).sort((p, q) => q.distance - p.distance)[0] || {}).name || "";
+const routeCtx = () => ({ incidents: state.incidents, rwis: state.rwis, reports: state.reports, dms: state.dms });
+
 async function getRoute() {
-  sheet.innerHTML = `<div class="handle"></div><div class="sub">Finding route…</div>`;
+  sheet.innerHTML = `<div class="handle"></div><div class="sub">Finding routes…</div>`;
   const from = await getOrigin();
   try {
-    state.route = await fetchRoute(from, state.dest.lngLat);
-    const coords = state.route.geometry.coordinates;
-    setData("route", { type: "Feature", properties: {}, geometry: state.route.geometry });
-    map.fitBounds(coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])),
-      { padding: { top: 130, bottom: 240, left: 40, right: 40 } });
-    const hits = incidentsNearRoute(state.route, state.incidents);
-    const signs = incidentsNearRoute(state.route, state.dms.filter(d => d.msg), 400);
-    const icy = incidentsNearRoute(state.route, state.rwis.filter(r => r.icy), 3000);
-    const rules = incidentsNearRoute(state.route, state.reports.filter(r => r.chains), 4000);
-    const crash = hits.filter(x => x.kind === "crash" || x.kind === "closure").length;
-    const via = (state.route.legs[0].steps.find(s => s.name && s.distance > 20000) || {}).name;
-    sheet.innerHTML = `<div class="handle"></div>
-      <div class="eta"><b>${fmtTime(state.route.duration)}</b><span>(${miles(state.route.distance).toFixed(0)} mi)</span></div>
-      <div class="sub">Fastest route${via ? " via " + esc(via) : ""}${from === BEND ? " · starting from Bend" : ""}</div>
-      <div class="rowline">${hits.length ? `<span class="chip-warn ${crash ? "chip-bad" : ""}">${icon("cone", "sm")}${hits.length} incident${hits.length > 1 ? "s" : ""}${crash ? ` (${crash} crash/closure)` : ""}</span>` : ""}
-      ${rules.length ? `<span class="chip-warn chip-bad">${icon("alert", "sm")}${esc(describeReport(rules[0]).slice(0, 70))}</span>` : ""}
-      ${icy.length ? `<span class="chip-warn">${icon("temp", "sm")}Freezing at ${icy.length} station${icy.length > 1 ? "s" : ""}</span>` : ""}
-      ${signs.length ? `<span class="chip-warn">${icon("sign", "sm")}${esc(signs[0].msg.slice(0, 60))}</span>` : ""}
-      ${!hits.length && !icy.length && !rules.length ? `<span class="chip-warn chip-ok">Clear on current data</span>` : ""}</div>
-      <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="clear">Clear</button></div>`;
-    $("startNav").onclick = startNav;
-    $("clear").onclick = clearAll;
+    state.from = from;
+    state.routes = rankRoutes(await fetchRoutes(from, state.dest.lngLat), routeCtx());
+    selectRoute(0, true);
   } catch (e) {
     sheet.innerHTML = `<div class="handle"></div><div class="sub">${esc(e.message)}</div><div class="actions"><button class="btn" id="clear">Clear</button></div>`;
     $("clear").onclick = clearAll;
   }
 }
 
+// Show one of the ranked routes as the main line; the others stay grey and tappable.
+function selectRoute(i, fit) {
+  const list = state.routes, cur = list[i]; if (!cur) return;
+  state.routeIdx = i; state.route = cur.route;
+  setData("route", { type: "Feature", properties: {}, geometry: cur.route.geometry });
+  setData("routealt", { type: "FeatureCollection", features: list.map((x, k) => ({ type: "Feature", properties: { i: k }, geometry: x.route.geometry })).filter((_, k) => k !== i) });
+  if (fit) {
+    const coords = cur.route.geometry.coordinates;
+    map.fitBounds(coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])), { padding: { top: 130, bottom: 300, left: 40, right: 40 } });
+  }
+  renderRouteSheet();
+}
+
+function routeLabel(x, i) { return i === 0 ? (x.fastest ? "Best" : "Recommended") : x.fastest ? "Fastest" : "Alternative"; }
+
+function renderRouteSheet() {
+  const list = state.routes, i = state.routeIdx, x = list[i], r = x.route;
+  const signs = incidentsNearRoute(r, state.dms.filter(d => d.msg), 400);
+  const chip = (cls, ic, t) => `<span class="chip-warn ${cls}">${icon(ic, "sm")}${t}</span>`;
+  let chips = "";
+  if (x.closure) chips += chip("chip-bad", "block", "Closure on this route");
+  if (x.crash) chips += chip("chip-bad", "alert", `${x.crash} crash${x.crash > 1 ? "es" : ""}`);
+  if (x.chains) chips += chip("chip-bad", "alert", "Chain or traction rules");
+  if (x.icy) chips += chip("", "temp", `Freezing at ${x.icy} station${x.icy > 1 ? "s" : ""}`);
+  if (x.work) chips += chip("", "cone", `${x.work} road work`);
+  if (x.wx) chips += chip("", "wx", `${x.wx} weather alert${x.wx > 1 ? "s" : ""}`);
+  if (signs.length) chips += chip("", "sign", esc(signs[0].msg.slice(0, 60)));
+  if (!chips) chips = chip("chip-ok", "nav", "Clear on current data");
+  // Why the app recommends this one, compared with the quickest route.
+  const quick = list.find(y => y.fastest), extra = quick ? Math.max(0, Math.round((r.duration - quick.route.duration) / 60)) : 0;
+  const note = (i === 0 && quick && quick !== x)
+    ? (quick.closure ? `Recommended: the quickest route has a closure on it. This one adds ${extra} min of driving.`
+      : `Recommended: about ${Math.round(quick.penaltyMin - x.penaltyMin)} min less expected delay and risk than the quickest route, for ${extra} min more driving.`) : "";
+  sheet.innerHTML = `<div class="handle"></div>
+    ${list.length > 1 ? `<div class="routes">${list.map((y, k) => `<button data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span></button>`).join("")}</div>` : ""}
+    <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi)</span></div>
+    <div class="sub">${routeLabel(x, i)}${viaOf(r) ? " via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
+    <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
+    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="clear">Clear</button></div>`;
+  sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
+  $("startNav").onclick = startNav;
+  $("clear").onclick = clearAll;
+}
+
 /* ---------- turn-by-turn ---------- */
 function startNav() {
   if (!state.route) return;
-  state.navOn = true; state.stepIdx = 1; spoken = {};
+  state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0;
+  document.body.classList.add("driving");
+  setData("routealt");                                   // drive mode shows just the chosen line
   sheet.style.display = "none"; turnEl.style.display = "flex"; $("speed").style.display = "flex";
   const first = state.route.legs[0].steps[0];
   $("turnDist").textContent = ""; $("turnTxt").textContent = first ? instruction(first) : "Start";
   say($("turnTxt").textContent);
+  updateDriveBar(state.route.distance);
   keepAwake(true);
   startLocation();
 }
 function stopNav() {
-  state.navOn = false; turnEl.style.display = "none"; $("speed").style.display = "none"; keepAwake(false);
+  state.navOn = false; turnEl.style.display = "none"; keepAwake(false);
+  document.body.classList.remove("driving");
+  if (!state.speed || state.speed < 0.5) $("speed").style.display = "none";
+  if (map) map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
   try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+}
+function updateDriveBar(remM) {
+  const r = state.route, secs = r.duration * (remM / Math.max(r.distance, 1));
+  $("dbTime").textContent = fmtTime(secs);
+  $("dbSub").textContent = `${miles(remM).toFixed(remM < 16000 ? 1 : 0)} mi · arrive ${new Date(Date.now() + secs * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  $("dbVia").textContent = viaOf(r) ? "via " + viaOf(r) : "";
 }
 let offCount = 0, lastReroute = 0;
 async function reroute() {
@@ -275,9 +316,14 @@ function navUpdate() {
   const s = steps[state.stepIdx]; if (!s) return;
   const d = haversine(state.userPos, s.maneuver.location);
   $("turnDist").textContent = `In ${fmtDist(d)}`; $("turnTxt").textContent = instruction(s);
+  let rem = d; for (let k = state.stepIdx; k < steps.length; k++) rem += steps[k].distance;
+  updateDriveBar(rem);
   if (d < 450 && !spoken[state.stepIdx]) { spoken[state.stepIdx] = 1; say(`In ${fmtDist(d)}, ${instruction(s)}`); }
-  if (s.maneuver.type === "arrive" && d < 40) { say("You have arrived"); stopNav(); }
-  map.easeTo({ center: state.userPos, zoom: Math.max(map.getZoom(), 15), duration: 600 });
+  if (s.maneuver.type === "arrive" && d < 40) { say("You have arrived"); stopNav(); return; }
+  // Follow the car: heading up while moving, tilted, zoomed out a little at highway speed.
+  const v = state.speed || 0, moving = v > 1.5 && typeof state.heading === "number" && isFinite(state.heading);
+  map.easeTo({ center: state.userPos, zoom: v > 25 ? 14.5 : v > 12 ? 15.5 : 16.5, pitch: 45, bearing: moving ? state.heading : map.getBearing(),
+    padding: { top: 180, bottom: 120, left: 0, right: 0 }, duration: 900 });
 }
 
 /* ---------- location ---------- */
@@ -286,7 +332,17 @@ function startLocation() {
     state.userPos = pos;
     if (locMsg) { locMsg = false; banner(""); }
     if (!firstFix) { firstFix = true; if (map && !state.navOn && inRegion(...pos)) map.easeTo({ center: pos, zoom: Math.max(map.getZoom(), 10), duration: 700 }); }
-    if (c && c.speed !== null && c.speed !== undefined) $("spdNum").textContent = Math.round(c.speed * 2.23694);   // m/s to mph
+    if (c && typeof c.speed === "number" && isFinite(c.speed)) {
+      state.speed = c.speed; state.heading = c.heading;
+      const mph = Math.round(c.speed * 2.23694);
+      $("spdNum").textContent = mph;
+      $("speed").style.display = state.navOn || mph >= 1 ? "flex" : "none";    // always visible while driving
+      if (mph >= 5) speedLimitAt(pos, state.navOn && state.route ? (state.route.legs[0].steps[state.stepIdx - 1] || {}).name : "").then(lim => {
+        state.limit = lim; const el = $("limit");
+        el.style.display = lim ? "block" : "none"; el.textContent = lim || "";
+        $("speed").classList.toggle("over", !!lim && mph > lim + 2);        // 2 mph of slack for GPS noise
+      });
+    }
     if (!userMarker) {
       const el = document.createElement("div"); el.className = "me";
       userMarker = new maplibregl.Marker({ element: el });
@@ -301,29 +357,25 @@ function startLocation() {
 /* ---------- search ---------- */
 let timer, searchCtl;
 const q = $("q"), results = $("results");
+async function runSearch(submit) {
+  if (searchCtl) searchCtl.abort();          // drop the previous request if still running
+  searchCtl = new AbortController();
+  try {
+    const found = await searchPlaces(q.value, searchCtl.signal, { submit });
+    results.innerHTML = found.map((p, i) => `<div data-i="${i}">${esc(p.name)}</div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
+    results.style.display = "block";
+    results.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
+      const p = found[+n.dataset.i]; results.style.display = "none"; q.value = p.name.split(",")[0];
+      setDest(p.lngLat, p.name);
+    });
+  } catch (e) { if (e.name !== "AbortError") { results.innerHTML = "<div class='dim'>Search failed. Press Enter to try again.</div>"; results.style.display = "block"; } }
+}
+q.addEventListener("keydown", e => { if (e.key === "Enter" && q.value.trim().length >= 2) { clearTimeout(timer); q.blur(); runSearch(true); } });
 q.addEventListener("input", () => {
   clearTimeout(timer);
-  if (q.value.trim().length < 3) { results.style.display = "none"; return; }
-  timer = setTimeout(async () => {
-    if (searchCtl) searchCtl.abort();          // drop the previous request if still running
-    searchCtl = new AbortController();
-    try {
-      const found = await searchPlaces(q.value, searchCtl.signal);
-      results.innerHTML = found.map((p, i) => `<div data-i="${i}">${esc(p.name)}</div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
-      results.style.display = "block";
-      results.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
-        const p = found[+n.dataset.i]; results.style.display = "none"; q.value = p.name.split(",")[0];
-        setDest(p.lngLat, p.name);
-      });
-    } catch (e) { if (e.name !== "AbortError") { results.innerHTML = "<div class='dim'>Search failed</div>"; results.style.display = "block"; } }
-  }, 450);   // be polite to the free Nominatim service
+  if (q.value.trim().length < 2) { results.style.display = "none"; return; }
+  timer = setTimeout(() => runSearch(false), 350);      // Photon is meant for typing; still debounced and abortable
 });
-
-function cameraPopup(p, lngLat) {
-  const img = p.url ? `<img src="${esc(p.url)}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}" alt="${esc(p.name)}" style="width:100%;border-radius:8px;margin-top:8px;background:#000;min-height:80px">` : `<div class="dim small">No image link for this camera</div>`;
-  new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
-    .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)}${p.milepoint ? " · MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small" style="margin-top:6px">Camera courtesy of ODOT</div>`).addTo(map);
-}
 
 /* ---------- boot ---------- */
 async function boot() {
@@ -334,7 +386,7 @@ async function boot() {
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
   toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
   $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else { locBanner("Finding your location…"); setTimeout(() => { if (!state.userPos && locMsg) locBanner("Still looking. GPS can take a minute indoors, try near a window."); }, 12000); } };
-  $("turnEnd").onclick = () => { stopNav(); sheet.style.display = "block"; };
+  $("turnEnd").onclick = $("dbExit").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
   $("key").value = store.get("tc_key");
   $("proxy").value = store.get("tc_proxy");
@@ -349,7 +401,8 @@ async function boot() {
       new maplibregl.Popup({ maxWidth: "260px" }).setLngLat(lngLat).setHTML(`<b>${esc(s.name)}</b><div class="small" style="margin-top:4px">${body}</div>`).addTo(map);
     },
     onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
-    onMapClick: lngLat => setDest(lngLat, "Dropped pin")
+    onRouteClick: i => { if (!state.navOn && state.routes) selectRoute(i, false); },
+    onMapClick: lngLat => { if (!state.navOn) setDest(lngLat, "Dropped pin"); }
   });
   // Debug boxes fill in when opened
   document.querySelector("details").addEventListener("toggle", e => { if (e.target.open) Object.keys(dbg).forEach(writeDebug); });

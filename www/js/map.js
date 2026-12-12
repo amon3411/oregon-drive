@@ -5,7 +5,7 @@ const EMPTY = { type: "FeatureCollection", features: [] };
 const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
 const last = {};   // last data sent per source, so unchanged refreshes cost nothing
 
-export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onMapClick }) {
+export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
@@ -32,6 +32,10 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.addSource("nws", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "nws-fill", type: "fill", source: "nws", paint: { "fill-color": "#e37400", "fill-opacity": 0.16 } });
   map.addLayer({ id: "nws-line", type: "line", source: "nws", paint: { "line-color": "#e37400", "line-width": 1.5 } });
+
+  map.addSource("routealt", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "routealt", type: "line", source: "routealt", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#9aa0a6", "line-width": 6 } });
+  map.addLayer({ id: "routealt-hit", type: "line", source: "routealt", paint: { "line-color": "#000", "line-opacity": 0.01, "line-width": 26 } });
 
   map.addSource("route", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "route-casing", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#174ea6", "line-width": 10 } });
@@ -62,8 +66,9 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.on("click", "cam", ev => onCameraClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "rwis", ev => onStationClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "dms", ev => onStationClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "routealt-hit", ev => onRouteClick(+ev.features[0].properties.i));
   map.on("click", ev => {
-    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam", "rwis", "dms"] }).length) return;
+    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam", "rwis", "dms", "routealt-hit"] }).length) return;
     onMapClick([ev.lngLat.lng, ev.lngLat.lat]);
   });
   return map;

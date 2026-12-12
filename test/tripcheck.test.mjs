@@ -81,3 +81,36 @@ test("road reports resolve ids through metadata and flag chain rules", () => {
   const [r] = normalizeReports(raw, meta);
   assert.equal(r.road, "Packed snow"); assert.equal(r.chains, true);
 });
+
+import { rankRoutes } from "../www/js/routing.js";
+const line = (lat0, lon0, lat1, lon1, n = 21) => ({ type: "LineString", coordinates: Array.from({ length: n }, (_, i) => [lon0 + (lon1 - lon0) * i / (n - 1), lat0 + (lat1 - lat0) * i / (n - 1)]) });
+test("smart ranking avoids a closed road and explains with a score", () => {
+  const quick = { duration: 3600, distance: 90000, geometry: line(44.0, -121.3, 44.4, -121.9) };     // shorter but closed
+  const slow = { duration: 4500, distance: 110000, geometry: line(44.0, -121.3, 44.0, -122.5).coordinates ? line(44.0, -121.3, 43.6, -122.5) : null };
+  const ctx = { incidents: [{ lat: 44.2, lon: -121.6, kind: "closure" }], rwis: [], reports: [], dms: [] };
+  const [best, second] = rankRoutes([quick, slow], ctx);
+  assert.equal(best.route, slow); assert.equal(best.fastest, false);
+  assert.equal(second.route, quick); assert.equal(second.fastest, true); assert.equal(second.closure, true);
+});
+test("small delays do not beat a much slower detour", () => {
+  const a = { duration: 3600, distance: 90000, geometry: line(44.0, -121.3, 44.4, -121.9) };
+  const b = { duration: 5400, distance: 120000, geometry: line(44.0, -121.3, 43.6, -122.5) };
+  const ctx = { incidents: [{ lat: 44.2, lon: -121.6, kind: "crash" }], rwis: [], reports: [], dms: [] };
+  assert.equal(rankRoutes([a, b], ctx)[0].route, a);       // 1 crash is about 8 min, the detour costs 30
+});
+
+import { parsePhoton } from "../www/js/search.js";
+import { parseMaxspeed, pickLimit } from "../www/js/speedlimit.js";
+test("Photon results become named places", () => {
+  const r = parsePhoton({ features: [{ geometry: { coordinates: [-121.31, 44.06] }, properties: { name: "Bend", state: "Oregon" } },
+    { geometry: { coordinates: [-121.3, 44.05] }, properties: { name: "Pilot Butte", street: "NE Butte Dr", city: "Bend", state: "Oregon" } }, { properties: {} }] });
+  assert.equal(r.length, 2); assert.equal(r[0].name, "Bend, Oregon"); assert.deepEqual(r[1].lngLat, [-121.3, 44.05]);
+});
+test("speed limits parse mph and km/h", () => {
+  assert.equal(parseMaxspeed("45 mph"), 45); assert.equal(parseMaxspeed("50"), 50);
+  assert.equal(parseMaxspeed("100 km/h"), 62); assert.equal(parseMaxspeed("none"), null);
+});
+test("pickLimit prefers the road you are on, else the biggest road", () => {
+  const els = [{ tags: { highway: "residential", maxspeed: "25 mph", name: "Side St" } }, { tags: { highway: "primary", maxspeed: "55 mph", name: "US 20" } }];
+  assert.equal(pickLimit(els, "Side St"), 25); assert.equal(pickLimit(els, ""), 55); assert.equal(pickLimit([], ""), null);
+});

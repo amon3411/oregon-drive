@@ -13,6 +13,10 @@ export const state = {
   dms: [],         // message signs
   nws: [],         // { id, headline, severity, area }
   dest: null,      // { lngLat, name }
+  routes: null,    // ranked route options
+  routeIdx: 0,
+  speed: 0,        // m/s from GPS
+  heading: null,
   route: null,     // OSRM route object
   userPos: null,   // [lon, lat]
   navOn: false,
