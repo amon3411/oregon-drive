@@ -11,7 +11,7 @@ export async function fetchRoute(from, to) {
 }
 
 // Up to 3 alternatives in one request. The public demo may return fewer.
-export const excludeParam = avoid => { const l = []; if (avoid && avoid.highways) l.push("motorway"); if (avoid && avoid.tolls) l.push("toll"); return l.length ? `&exclude=${l.join(",")}` : ""; };
+export const excludeParam = avoid => { const l = []; if (avoid && avoid.highways) l.push("motorway"); if (avoid && avoid.tolls) l.push("toll"); if (avoid && avoid.ferries) l.push("ferry"); return l.length ? `&exclude=${l.join(",")}` : ""; };
 // `avoid` = { highways, tolls }. If the server can't honour an exclusion, the plain route is returned with `.ignoredAvoid` set.
 export async function fetchRoutes(from, to, stops = [], avoid = null) {
   const pts = [from, ...stops, to].map(c => `${c[0]},${c[1]}`).join(";");

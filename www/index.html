@@ -37,6 +37,7 @@
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V20h-5v-5H9v5H4Z"/></symbol>
     <symbol id="i-work" viewBox="0 0 24 24"><path d="M4 8h16v11H4ZM9 8V5h6v3M4 13h16"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12v8h14v-8"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 4v6M7 14v6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </defs>
 </svg>
@@ -96,6 +97,13 @@
 <div id="speed" aria-label="Speed"><b id="spdNum">0</b><span>mph</span><i id="limit" aria-label="Speed limit"></i></div>
 <div id="banner" role="status"><svg class="ic"><use href="#i-alert"/></svg><span id="bannerTxt"></span></div>
 <div id="sheet"></div>
+<section id="tripOpts" role="dialog" aria-modal="true" aria-labelledby="toTitle" hidden>
+  <header><button id="toClose" class="rb" aria-label="Close trip options"><svg class="ic"><use href="#i-close"/></svg></button><h2 id="toTitle">Trip options</h2></header>
+  <div class="toRow"><span id="lbTolls">Avoid tolls</span><button class="sw" role="switch" aria-labelledby="lbTolls" data-k="tolls" aria-checked="false"></button></div>
+  <div class="toRow"><span id="lbHw">Avoid highways</span><button class="sw" role="switch" aria-labelledby="lbHw" data-k="highways" aria-checked="false"></button></div>
+  <div class="toRow"><span id="lbFerry">Avoid ferries</span><button class="sw" role="switch" aria-labelledby="lbFerry" data-k="ferries" aria-checked="false"></button></div>
+  <p class="hint">Applies to this trip and the next ones. If the route server can't honour a choice, you'll see a note on the route.</p>
+</section>
 
 <main id="vAlerts" class="view">
   <h1>Alerts</h1>

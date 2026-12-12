@@ -252,7 +252,7 @@ def saved_places(pw):
 def add_stop(pw):
     net = Net(); a = App(pw, net)
     a.route_to_sisters()
-    ok("arrive" in a.text("#sheet"), "route sheet should show an arrival time")
+    ok("Arrive at" in a.text("#sheet"), "route sheet should show an arrival time")
     a.page.click("#addStop"); a.page.wait_for_timeout(300)
     a.page.locator("#results [data-r]", has_text="Corvallis").first.click(); a.page.wait_for_timeout(2500)
     ok("Stop 1" in a.text("#sheet") and "Corvallis" in a.text("#sheet"), "stop should be listed in the sheet")
@@ -265,10 +265,12 @@ def add_stop(pw):
 def avoid_compass_places(pw):
     net = Net(); a = App(pw, net)
     a.route_to_sisters()
-    a.page.click("#avHw"); a.page.wait_for_timeout(2500)
+    a.page.click("#optBtn"); a.page.wait_for_timeout(200)
+    ok(a.visible("#tripOpts"), "trip options screen should open")
+    a.page.click('#tripOpts [data-k="highways"]'); a.page.click('#tripOpts [data-k="ferries"]'); a.page.click("#toClose"); a.page.wait_for_timeout(2500)
     last = [h for h in net.hits if "osrm" in h][-1]
-    ok("exclude=motorway" in last, f"avoid highways should ask the router to exclude motorways: {last}")
-    ok("on" in (a.page.get_attribute("#avHw", "class") or ""), "avoid highways chip should be on")
+    ok("exclude=motorway" in last and "ferry" in last, f"avoid choices should reach the router: {last}")
+    ok(a.page.locator(".rlabel").count() >= 1, "route time bubbles should show on the map")
     a.page.click("#clear")
     a.page.evaluate("map && 0") if False else None
     a.page.evaluate("window.__map && window.__map.setBearing(40)")

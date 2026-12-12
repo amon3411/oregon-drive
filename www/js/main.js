@@ -326,7 +326,6 @@ function renderMyPlaces() {
 function drawSaved() {
   renderMyPlaces(); setData("saved", MP.mapPoints(MP.load(store))); }
 const avoidOpts = () => { try { return JSON.parse(store.get("avoid")) || {}; } catch (e) { return {}; } };
-function toggleAvoid(k) { const a = avoidOpts(); a[k] = !a[k]; store.set("avoid", JSON.stringify(a)); getRoute(); }
 function drawDest() {
   const pts = [...(state.stops || []), state.dest].filter(Boolean).map(x => x.lngLat);
   setData("dest", pts.length ? { type: "FeatureCollection", features: pts.map(c => point(c)) } : null);
@@ -368,7 +367,7 @@ function setDest(lngLat, name) {
 
 function clearAll() {
   stopNav(); state.dest = null; state.route = null; sheet.style.display = "none"; $("q").value = "";
-  state.pickFor = null; q.placeholder = "Search here"; state.stops = []; setData("dest"); setData("route"); setData("routealt"); state.routes = null;
+  state.pickFor = null; q.placeholder = "Search here"; state.stops = []; routeLabels.forEach(mk => mk.remove()); routeLabels = []; setData("dest"); setData("route"); setData("routealt"); state.routes = null;
 }
 
 async function getOrigin() {
@@ -402,9 +401,9 @@ function selectRoute(i, fit) {
   setData("routealt", { type: "FeatureCollection", features: list.map((x, k) => ({ type: "Feature", properties: { i: k }, geometry: x.route.geometry })).filter((_, k) => k !== i) });
   if (fit) {
     const coords = cur.route.geometry.coordinates;
-    map.fitBounds(coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])), { padding: { top: 130, bottom: 300, left: 40, right: 40 } });
+    map.fitBounds(coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])), { padding: { top: 140, bottom: 420, left: 40, right: 40 } });
   }
-  renderRouteSheet();
+  renderRouteSheet(); drawRouteLabels();
 }
 
 function routeLabel(x, i) { return i === 0 ? (x.fastest ? "Best" : "Recommended") : x.fastest ? "Fastest" : "Alternative"; }
@@ -427,19 +426,26 @@ function renderRouteSheet() {
   const note = (i === 0 && quick && quick !== x)
     ? (quick.closure ? `Recommended: the quickest route has a closure on it. This one adds ${extra} min of driving.`
       : `Recommended: about ${Math.round(quick.penaltyMin - x.penaltyMin)} min less expected delay and risk than the quickest route, for ${extra} min more driving.`) : "";
+  const arrive = new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const stepsHtml = r.legs[0].steps.map((st, k, all) => `<div class="st">${icon("arrow", "sm turn")}<span>${esc(instruction(st))}</span></div>${k < all.length - 1 ? `<div class="dv"><small>${fmtDist(st.distance)}</small><i></i></div>` : ""}`).join("");
   sheet.innerHTML = `<div class="handle"></div>
-    ${list.length > 1 ? `<div class="routes">${list.map((y, k) => `<button data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span></button>`).join("")}</div>` : ""}
-    <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi) · arrive ${new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
-    <div class="sub">${routeLabel(x, i)}${viaOf(r) ? " via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
-    <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    <div class="qa along"><span class="dim small">Along route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
-    <div class="qa avoid"><button id="avHw" class="lchip ${avoidOpts().highways ? "on" : ""}">Avoid highways</button><button id="avToll" class="lchip ${avoidOpts().tolls ? "on" : ""}">Avoid tolls</button></div>${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
-    ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop">${icon("close", "sm")}</button></div>`).join("")}
-    ${state.showSteps ? `<div class="steps">${r.legs[0].steps.map(st => `<div class="st"><span>${esc(instruction(st))}</span><small>${fmtDist(st.distance)}</small></div>`).join("")}</div>` : ""}
-    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="stepsBtn">${state.showSteps ? "Hide steps" : "Steps"}</button><button class="btn" id="addStop">${icon("pin")}Add stop</button><button class="btn" id="clear">Clear</button></div>`;
+    <div class="rhead"><div class="title">Drive</div><div class="rbtns">
+      <button id="optBtn" class="rb" aria-label="Trip options">${icon("sliders")}</button>
+      <button id="shareRoute" class="rb" aria-label="Share trip">${icon("share")}</button>
+      <button id="clear" class="rb" aria-label="Close directions">${icon("close")}</button></div></div>
+    ${list.length > 1 ? `<div class="routes" role="tablist">${list.map((y, k) => `<button role="tab" aria-selected="${k === i}" data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span></button>`).join("")}</div>` : ""}
+    <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi)</span></div>
+    <div class="sub">Arrive at ${arrive}${viaOf(r) ? " · via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
+    <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
+    ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop ${k + 1}">${icon("close", "sm")}</button></div>`).join("")}
+    <div class="qa along" role="group" aria-label="Search along the route"><span class="dim small">Along the route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
+    ${state.showSteps ? `<div class="steps">${stepsHtml}</div>` : ""}
+    <div class="actions pills"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="addStop">${icon("pin")}Add stops</button><button class="btn" id="stepsBtn" aria-expanded="${!!state.showSteps}">${state.showSteps ? "Hide steps" : "Steps"}</button></div>`;
+  sheet.querySelectorAll(".st .turn").forEach((el, k) => { el.style.transform = `rotate(${arrowDeg(r.legs[0].steps[k].maneuver)}deg)`; });
   sheet.querySelectorAll("[data-along]").forEach(b => b.onclick = () => runAlong(CATEGORIES.find(c => c.id === b.dataset.along)));
   $("stepsBtn").onclick = () => { state.showSteps = !state.showSteps; renderRouteSheet(); };
-  $("avHw").onclick = () => toggleAvoid("highways"); $("avToll").onclick = () => toggleAvoid("tolls");
+  $("optBtn").onclick = openTripOpts;
+  $("shareRoute").onclick = shareTrip;
   $("addStop").onclick = () => { state.pickFor = "stop"; q.value = ""; q.placeholder = "Search for a stop"; q.focus(); };
   sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });
   sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
@@ -447,11 +453,38 @@ function renderRouteSheet() {
   $("clear").onclick = clearAll;
 }
 
+// Trip options: full-screen list of switches, like Google Maps.
+function openTripOpts() {
+  const a = avoidOpts(), box = $("tripOpts");
+  box.querySelectorAll(".sw").forEach(b => { b.setAttribute("aria-checked", String(!!a[b.dataset.k])); b.onclick = () => { const o = avoidOpts(); o[b.dataset.k] = !o[b.dataset.k]; store.set("avoid", JSON.stringify(o)); b.setAttribute("aria-checked", String(!!o[b.dataset.k])); box.dataset.changed = "1"; }; });
+  box.hidden = false; $("toClose").focus();
+  $("toClose").onclick = () => { box.hidden = true; if (box.dataset.changed) { box.dataset.changed = ""; if (state.dest) getRoute(); } };
+}
+async function shareTrip() {
+  const d = state.dest; if (!d) return;
+  const url = MP.shareUrl(d.name, d.lngLat), title = "Trip to " + d.name.split(",")[0];
+  try { if (navigator.share) await navigator.share({ title, text: `${title} ${url}`, url }); else { await navigator.clipboard.writeText(url); toast("Link copied"); } }
+  catch (e) { if (e.name !== "AbortError") toast(url); }
+}
+
+// Route times on the map, like Google's bubbles: the chosen route is filled, the others are outlined.
+let routeLabels = [];
+function drawRouteLabels() {
+  routeLabels.forEach(mk => mk.remove()); routeLabels = [];
+  if (!state.routes || state.navOn) return;
+  state.routes.forEach((x, k) => {
+    const c = x.route.geometry.coordinates, at = c[Math.floor(c.length * (0.35 + 0.15 * k))] || c[Math.floor(c.length / 2)];
+    const el = document.createElement("button"); el.className = "rlabel" + (k === state.routeIdx ? " sel" : ""); el.textContent = fmtTime(x.route.duration);
+    el.setAttribute("aria-label", `Route ${k + 1}, ${fmtTime(x.route.duration)}`); el.onclick = ev => { ev.stopPropagation(); selectRoute(k, false); };
+    routeLabels.push(new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map));
+  });
+}
+
 /* ---------- turn-by-turn ---------- */
 function startNav() {
   if (!state.route) return;
   state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0; follow = true; hazSpoken = {}; snapIdx = 0; trimIdx = -1; carPos = null;
-  document.body.classList.add("driving");
+  document.body.classList.add("driving"); routeLabels.forEach(mk => mk.remove()); routeLabels = [];
   setData("routealt");                                   // drive mode shows just the chosen line
   sheet.style.display = "none"; turnEl.style.display = "flex"; $("speed").style.display = "flex";
   const first = state.route.legs[0].steps[0];
@@ -646,8 +679,13 @@ q.addEventListener("input", () => {
 
 /* ---------- boot ---------- */
 async function boot() {
-  $("chips").innerHTML = CATEGORIES.map(c => `<button data-c="${c.id}">${esc(c.label)}</button>`).join("");
-  $("chips").querySelectorAll("button").forEach(b => b.onclick = () => { const c = CATEGORIES.find(x => x.id === b.dataset.c); if (cat && cat.id === c.id) closeCat(); else runCat(c); });
+  $("chips").innerHTML = `<button data-home="1">${icon("home", "sm")}Home</button>` + CATEGORIES.map(c => `<button data-c="${c.id}">${esc(c.label)}</button>`).join("");
+  $("chips").querySelector("[data-home]").onclick = () => {
+    const h = MP.load(store).home;
+    if (h) { setDest(h.lngLat, h.name); return; }
+    state.pickFor = "home"; q.value = ""; q.placeholder = "Search for your home address"; q.focus();
+  };
+  $("chips").querySelectorAll("button[data-c]").forEach(b => b.onclick = () => { const c = CATEGORIES.find(x => x.id === b.dataset.c); if (cat && cat.id === c.id) closeCat(); else runCat(c); });
   // "Search this area": appears when you pan the map while a category is open.
   $("areaBtn").onclick = () => runCat(cat, [map.getCenter().lng, map.getCenter().lat]);
 

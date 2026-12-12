@@ -211,6 +211,7 @@ test("avoid options build the OSRM exclude parameter", () => {
   assert.equal(excludeParam(null), "");
   assert.equal(excludeParam({ highways: true }), "&exclude=motorway");
   assert.equal(excludeParam({ highways: true, tolls: true }), "&exclude=motorway,toll");
+  assert.equal(excludeParam({ ferries: true }), "&exclude=ferry");
 });
 
 import { simplifyLine, alongDistance } from "../www/js/poi.js";
