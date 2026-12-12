@@ -206,3 +206,9 @@ body.driving #poiPanel{display:none!important}
 .ps{font-size:13px;color:var(--dim);margin-top:2px}.ps .ok{color:var(--green)}
 .btn.sm{height:36px;padding:0 14px;flex:none}
 body.driving #areaBtn{display:none!important}
+
+.gavg{margin:8px 0 2px;font-size:14px;color:var(--dim)}.gavg b{color:var(--green);font-size:18px;font-weight:500}
+.gp{margin-top:4px;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.gp b{color:var(--green);font-size:15px;font-weight:500}.gp b.stale{color:var(--dim)}
+.link{border:0;background:none;color:var(--acc);font-size:13px;padding:2px 4px}
+.pin{width:80px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:0 8px;font-size:15px}.pin.bad{border-color:#c5221f}

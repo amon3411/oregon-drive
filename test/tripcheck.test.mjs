@@ -166,3 +166,20 @@ test("service area covers Bend, Eugene, Corvallis and Newport", () => {
   for (const [n, lon, lat] of [["Bend", -121.3153, 44.0582], ["Eugene", -123.0868, 44.0521], ["Springfield", -123.0220, 44.0462], ["Corvallis", -123.262, 44.5646], ["Newport", -124.0535, 44.6368]])
     assert.ok(inRegion(lon, lat), n + " should be inside " + REGION.name);
 });
+
+import { parseEia, ageText } from "../www/js/gas.js";
+test("EIA rows: prefers West Coast except California, drops empty values", () => {
+  const rows = [
+    { period: "2026-12-07", "area-name": "U.S.", value: "3.10" },
+    { period: "2026-12-07", "area-name": "West Coast (PADD 5)", value: "4.05" },
+    { period: "2026-12-07", "area-name": "West Coast (PADD 5) Except California", value: "3.62" },
+    { period: "2026-12-07", "area-name": "Empty", value: null }];
+  const r = parseEia({ response: { data: rows } });
+  assert.equal(r.price, 3.62); assert.equal(r.period, "2026-12-07"); assert.match(r.area, /Except California/);
+  assert.equal(parseEia({ response: { data: [{ "area-name": "U.S.", value: "3" }] } }), null);
+});
+test("price age text", () => {
+  const now = 10 * 86400000;
+  assert.equal(ageText(now - 30 * 60000, now), "just now"); assert.equal(ageText(now - 5 * 3600000, now), "5 h ago");
+  assert.equal(ageText(now - 86400000, now), "yesterday"); assert.equal(ageText(now - 3 * 86400000, now), "3 days ago");
+});

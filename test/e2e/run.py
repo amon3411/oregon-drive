@@ -38,6 +38,10 @@ class Net:
             if self.tc_status != 200: return r.fulfill(status=self.tc_status, body="{}")
             return r.fulfill(json=self.inc if "Incidents" in u and "Metadata" not in u else {})
         if "osrm" in u: return r.fulfill(json={"routes": self.routes})
+        if "eia.gov" in u:
+            return r.fulfill(json={"response": {"data": [
+                {"period": "2026-12-07", "area-name": "U.S.", "value": "3.10"},
+                {"period": "2026-12-07", "area-name": "West Coast (PADD 5) Except California", "value": "3.62"}]}})
         if "overpass" in u:
             if "ALPR" in u or "speed_camera" in u:
                 p = lerp(0.52)    # a speed camera on the route, a gas station in town
@@ -55,7 +59,7 @@ class Net:
         return r.abort()
     def count(self, s): return sum(1 for h in self.hits if s in h)
 
-EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass)")
+EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass|api\.eia\.gov)")
 
 class App:
     def __init__(self, pw, net, at=A, dark=False):
@@ -174,10 +178,22 @@ def recents_and_category_suggestion(pw):
     ok("Search nearby" in a.text("#results"), "typing 'gas' should suggest a nearby search")
     a.shot("search-suggest"); a.close()
 
+def gas_prices(pw):
+    net = Net(); a = App(pw, net)
+    a.page.evaluate("localStorage.setItem('eia_key','k')")
+    a.page.click('#chips button[data-c="gas"]'); a.page.wait_for_timeout(1800)
+    ok("3.62" in a.text(".gavg"), "EIA average missing: " + a.text(".gavg"))
+    row = a.page.locator(".prow", has_text="Far Gas")
+    row.locator("[data-pr]").click(); row.locator("input").fill("3.49"); row.locator("[data-save]").click(); a.page.wait_for_timeout(300)
+    ok("3.49" in a.text(".plist"), "logged price not shown")
+    a.page.click("#fCheap"); a.page.wait_for_timeout(300)
+    ok("Far Gas" in a.page.locator(".prow").first.inner_text(), "cheapest-first should put the logged $3.49 station first")
+    a.shot("gas-prices"); ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, dark_mode]
+SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

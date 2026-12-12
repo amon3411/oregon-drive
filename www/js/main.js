@@ -6,6 +6,7 @@ import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces, categoryTag } from "./search.js";
+import { loadEia, getPrices, setPrice, ageText, isStale } from "./gas.js";
 import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
@@ -56,30 +57,43 @@ function addRecent(lngLat, name) {
   store.set("recent", JSON.stringify(list.slice(0, 6)));
 }
 // "Search nearby" by category: chips under the search bar, a result list in the bottom sheet, red pins on the map.
-let cat = null, catRows = [], only24 = false, catCenter = null, catCtl;
-function catList() { return only24 ? catRows.filter(r => r.open24) : catRows; }
+let cat = null, catRows = [], only24 = false, cheapest = false, catCenter = null, catCtl, eia = null;
+function catList() {
+  let l = only24 ? catRows.filter(r => r.open24) : catRows;
+  if (cheapest && cat && cat.id === "gas") { const pr = getPrices(); l = [...l].sort((a, b) => (pr[a.id] ? pr[a.id].p : 99) - (pr[b.id] ? pr[b.id].p : 99) || a.dist - b.dist); }
+  return l;
+}
 function showFound() {
   const list = catList();
   setData("found", { type: "FeatureCollection", features: list.map((r, i) => ({ type: "Feature", properties: { i }, geometry: { type: "Point", coordinates: r.lngLat } })) });
 }
 function renderCat(loading, err) {
-  const list = catList();
+  const list = catList(), gas = cat.id === "gas", prices = getPrices();
+  const priceLine = (r, i) => { const x = prices[r.id]; return `<div class="gp">${x ? `<b class="${isStale(x.t) ? "stale" : ""}">$${x.p.toFixed(2)}</b> <span>${ageText(x.t)}</span>` : `<span>No price yet</span>`} <button class="link" data-pr="${i}">${x ? "Update" : "Log price"}</button></div>`; };
   const rows = list.map((r, i) => `<div class="prow" data-i="${i}"><div class="pt"><div class="pn">${esc(r.name)}</div>
-    <div class="ps">${miles(r.dist).toFixed(r.dist < 16000 ? 1 : 0)} mi${r.addr ? " · " + esc(r.addr) : ""}${r.open24 ? ` · <span class="ok">Open 24 hours</span>` : ""}</div></div>
+    <div class="ps">${miles(r.dist).toFixed(r.dist < 16000 ? 1 : 0)} mi${r.addr ? " · " + esc(r.addr) : ""}${r.open24 ? ` · <span class="ok">Open 24 hours</span>` : ""}</div>${gas ? priceLine(r, i) : ""}</div>
     <button class="btn primary sm" data-go="${i}">${icon("nav", "sm")}Go</button></div>`).join("");
   sheet.style.display = "block";
   sheet.innerHTML = `<div class="handle"></div><div class="phead"><div class="title">${esc(cat.title)}</div><button class="fab on" id="catClose" aria-label="Close">${icon("close")}</button></div>
-    <div class="pfilters"><button id="f24" class="${only24 ? "on" : ""}">Open 24 hours</button><span class="dim small">Nearest first</span></div>
+    ${gas ? `<div class="gavg">${eia ? `<b>$${eia.price.toFixed(2)}</b> regular average · ${esc(eia.area)}, week of ${esc(eia.period)} <span class="dim">(EIA)</span>` : store.get("eia_key") ? "Loading the weekly average…" : "Add a free EIA key in Settings to see the weekly average."}</div>` : ""}
+    <div class="pfilters"><button id="f24" class="${only24 ? "on" : ""}">Open 24 hours</button>${gas ? `<button id="fCheap" class="${cheapest ? "on" : ""}">Cheapest first</button>` : ""}<span class="dim small">${cheapest && gas ? "Logged prices" : "Nearest first"}</span></div>
     <div class="plist">${loading ? `<div class="dim">Searching…</div>` : err ? `<div class="dim">${esc(err)}</div>` : rows || `<div class="dim">Nothing found near here. Try moving the map.</div>`}</div>`;
   $("catClose").onclick = closeCat;
   $("f24").onclick = () => { only24 = !only24; showFound(); renderCat(); };
+  if ($("fCheap")) $("fCheap").onclick = () => { cheapest = !cheapest; showFound(); renderCat(); };
+  sheet.querySelectorAll("[data-pr]").forEach(b => b.onclick = e => {
+    e.stopPropagation(); const r = catList()[+b.dataset.pr], box = b.parentElement;
+    box.innerHTML = `<input class="pin" type="number" inputmode="decimal" step="0.01" min="1" max="15" placeholder="3.89" aria-label="Price per gallon"> <button class="link" data-save>Save</button>`;
+    const inp = box.querySelector("input"); inp.focus(); inp.onclick = ev => ev.stopPropagation();
+    box.querySelector("[data-save]").onclick = ev => { ev.stopPropagation(); if (setPrice(r.id, inp.value)) { renderCat(); } else inp.classList.add("bad"); };
+  });
   sheet.querySelectorAll(".prow").forEach(n => n.onclick = () => pickFound(+n.dataset.i));
   sheet.querySelectorAll("[data-go]").forEach(b => b.onclick = e => { e.stopPropagation(); pickFound(+b.dataset.go); });
 }
 function pickFound(i) { const r = catList()[i]; if (!r) return; const keep = cat; setData("found"); cat = null; $("areaBtn").style.display = "none"; setDest(r.lngLat, r.name + (r.addr ? ", " + r.addr : "")); state.lastCat = keep; }
 function closeCat() { cat = null; catRows = []; setData("found"); sheet.style.display = "none"; $("areaBtn").style.display = "none"; document.querySelectorAll("#chips button").forEach(b => b.classList.remove("on")); }
 async function runCat(c, here) {
-  cat = c; only24 = false; results.style.display = "none"; $("q").blur();
+  cat = c; only24 = false; cheapest = false; results.style.display = "none"; $("q").blur();
   const ctr = here || (map ? [map.getCenter().lng, map.getCenter().lat] : state.userPos || REGION.center);
   catCenter = ctr; $("areaBtn").style.display = "none";
   document.querySelectorAll("#chips button").forEach(b => b.classList.toggle("on", b.dataset.c === c.id));
@@ -89,6 +103,7 @@ async function runCat(c, here) {
   catch (e) { if (e.name === "AbortError") return; catRows = []; renderCat(false, "Couldn't search right now (" + (e.message || e) + ")."); return; }
   if (cat !== c) return;
   showFound(); renderCat();
+  if (c.id === "gas" && !eia && store.get("eia_key")) loadEia(store.get("eia_key")).then(x => { if (x) { eia = x; if (cat === c) renderCat(); } }).catch(() => {});
   const pts = catList().slice(0, 8).map(r => r.lngLat).concat([ctr]);
   if (pts.length > 1 && map) { const b = pts.reduce((a, p) => [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.max(a[2], p[0]), Math.max(a[3], p[1])], [180, 90, -180, -90]); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 150, bottom: 330, left: 40, right: 40 }, maxZoom: 15, duration: 600 }); }
 }
@@ -535,7 +550,7 @@ async function boot() {
   $("recenter").onclick = () => { follow = true; $("recenter").style.display = "none"; navUpdate(); };
   $("turnEnd").onclick = $("dbExit").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
-  $("key").value = store.get("tc_key");
+  $("key").value = store.get("tc_key"); $("eiaKey").value = store.get("eia_key");
   $("proxy").value = store.get("tc_proxy");
 
   const mapReady = createMap({
@@ -611,7 +626,7 @@ async function boot() {
   };
 
   $("save").onclick = () => {
-    store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim());
+    store.set("tc_key", $("key").value.trim()); store.set("eia_key", $("eiaKey").value.trim()); eia = null; store.set("tc_proxy", $("proxy").value.trim());
     show("map"); incPoll.now(); rwPoll.now(); dmPoll.now(); rpPoll.now(); refreshCameras(true);
   };
 
