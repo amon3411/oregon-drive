@@ -212,3 +212,11 @@ test("avoid options build the OSRM exclude parameter", () => {
   assert.equal(excludeParam({ highways: true }), "&exclude=motorway");
   assert.equal(excludeParam({ highways: true, tolls: true }), "&exclude=motorway,toll");
 });
+
+import { simplifyLine, alongDistance } from "../www/js/poi.js";
+test("route simplification and along-route distance", () => {
+  const line = Array.from({ length: 100 }, (_, i) => [-121 + i * 0.001, 44]);
+  const s = simplifyLine(line, 10);
+  assert.equal(s.length, 10); assert.deepEqual(s[0], line[0]); assert.deepEqual(s[9], line[99]);
+  assert.ok(alongDistance(s, line[99]) > alongDistance(s, line[10]));
+});

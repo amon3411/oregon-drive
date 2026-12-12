@@ -278,10 +278,24 @@ def avoid_compass_places(pw):
     ok("Bend" in a.text("#myPlaces"), "saved place should be listed under Your places")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def along_route_and_steps(pw):
+    net = Net(); a = App(pw, net)
+    a.route_to_sisters()
+    a.page.click("#stepsBtn"); a.page.wait_for_timeout(200)
+    ok(a.page.locator(".steps .st").count() >= 2, "steps list should show")
+    a.page.click('[data-along="gas"]'); a.page.wait_for_timeout(1500)
+    ok("Test Gas" in a.text(".plist") and "into your trip" in a.text(".plist"), "along-route results missing: " + a.text(".plist"))
+    ov = [h for h in net.hits if "overpass" in h and "fuel" in h][-1]
+    ok(ov.count("%2C") > 10, "request should use a polyline of points")
+    a.shot("along-route")
+    a.page.locator("[data-go]").first.click(); a.page.wait_for_timeout(2500)
+    ok("Stop 1" in a.text("#sheet") and "Test Gas" in a.text("#sheet"), "result should be added as a stop")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

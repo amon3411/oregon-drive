@@ -13,7 +13,7 @@ import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setMapType, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
 import { speedLimitAt } from "./speedlimit.js";
-import { loadPois, poiGeoJson, POI_KINDS, CATEGORIES, searchNearby } from "./poi.js";
+import { loadPois, poiGeoJson, POI_KINDS, CATEGORIES, searchNearby, searchAlong } from "./poi.js";
 import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
 import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
@@ -102,8 +102,8 @@ function renderCat(loading, err) {
   const list = catList(), gas = cat.id === "gas", prices = getPrices();
   const priceLine = (r, i) => { const x = prices[r.id]; return `<div class="gp">${x ? `<b class="${isStale(x.t) ? "stale" : ""}">$${x.p.toFixed(2)}</b> <span>${ageText(x.t)}</span>` : `<span>No price yet</span>`} <button class="link" data-pr="${i}">${x ? "Update" : "Log price"}</button></div>`; };
   const rows = list.map((r, i) => `<div class="prow" data-i="${i}"><div class="pt"><div class="pn">${esc(r.name)}</div>
-    <div class="ps">${miles(r.dist).toFixed(r.dist < 16000 ? 1 : 0)} mi${r.addr ? " · " + esc(r.addr) : ""}${r.open24 ? ` · <span class="ok">Open 24 hours</span>` : ""}</div>${gas ? priceLine(r, i) : ""}</div>
-    <button class="btn primary sm" data-go="${i}">${icon("nav", "sm")}Go</button></div>`).join("");
+    <div class="ps">${miles(r.dist).toFixed(r.dist < 16000 ? 1 : 0)} mi${state.along ? " into your trip" : ""}${r.addr ? " · " + esc(r.addr) : ""}${r.open24 ? ` · <span class="ok">Open 24 hours</span>` : ""}</div>${gas ? priceLine(r, i) : ""}</div>
+    <button class="btn primary sm" data-go="${i}">${state.along ? "Add stop" : `${icon("nav", "sm")}Go`}</button></div>`).join("");
   sheet.style.display = "block";
   sheet.innerHTML = `<div class="handle"></div><div class="phead"><div class="title">${esc(cat.title)}</div><button class="fab on" id="catClose" aria-label="Close">${icon("close")}</button></div>
     ${gas ? `<div class="gavg">${eia ? `<b>$${eia.price.toFixed(2)}</b> regular average · ${esc(eia.area)}, week of ${esc(eia.period)} <span class="dim">(EIA)</span>` : store.get("eia_key") ? "Loading the weekly average…" : "Add a free EIA key in Settings to see the weekly average."}</div>` : ""}
@@ -121,9 +121,24 @@ function renderCat(loading, err) {
   sheet.querySelectorAll(".prow").forEach(n => n.onclick = () => pickFound(+n.dataset.i));
   sheet.querySelectorAll("[data-go]").forEach(b => b.onclick = e => { e.stopPropagation(); pickFound(+b.dataset.go); });
 }
-function pickFound(i) { const r = catList()[i]; if (!r) return; const keep = cat; setData("found"); cat = null; $("areaBtn").style.display = "none"; setDest(r.lngLat, r.name + (r.addr ? ", " + r.addr : "")); state.lastCat = keep; }
-function closeCat() { cat = null; catRows = []; setData("found"); sheet.style.display = "none"; $("areaBtn").style.display = "none"; document.querySelectorAll("#chips button").forEach(b => b.classList.remove("on")); }
+function pickFound(i) {
+  const r = catList()[i]; if (!r) return;
+  if (state.along && state.dest) {                                  // a place along the route becomes a stop on the trip
+    state.along = false; cat = null; setData("found"); state.stops = [...(state.stops || []), { lngLat: r.lngLat, name: r.name }].slice(0, 8); drawDest(); getRoute(); return;
+  } const keep = cat; setData("found"); cat = null; $("areaBtn").style.display = "none"; setDest(r.lngLat, r.name + (r.addr ? ", " + r.addr : "")); state.lastCat = keep; }
+function closeCat() { const back = state.along && state.routes; state.along = false; cat = null; catRows = []; setData("found"); sheet.style.display = "none"; $("areaBtn").style.display = "none"; document.querySelectorAll("#chips button").forEach(b => b.classList.remove("on")); if (back) renderRouteSheet(); }
+async function runAlong(c) {
+  if (!state.route) return;
+  cat = c; state.along = true; only24 = false; cheapest = false; catCenter = null; $("areaBtn").style.display = "none";
+  renderCat(true);
+  if (catCtl) catCtl.abort(); catCtl = new AbortController();
+  try { catRows = await searchAlong(c, state.route.geometry.coordinates, catCtl.signal); }
+  catch (e) { if (e.name === "AbortError") return; catRows = []; renderCat(false, "Couldn't search along the route (" + (e.message || e) + ")."); return; }
+  if (cat !== c) return;
+  showFound(); renderCat();
+}
 async function runCat(c, here) {
+  state.along = false;
   cat = c; only24 = false; cheapest = false; results.style.display = "none"; $("q").blur();
   const ctr = here || (map ? [map.getCenter().lng, map.getCenter().lat] : state.userPos || REGION.center);
   catCenter = ctr; $("areaBtn").style.display = "none";
@@ -417,9 +432,13 @@ function renderRouteSheet() {
     <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi) · arrive ${new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
     <div class="sub">${routeLabel(x, i)}${viaOf(r) ? " via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
     <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
+    <div class="qa along"><span class="dim small">Along route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
     <div class="qa avoid"><button id="avHw" class="lchip ${avoidOpts().highways ? "on" : ""}">Avoid highways</button><button id="avToll" class="lchip ${avoidOpts().tolls ? "on" : ""}">Avoid tolls</button></div>${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
     ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop">${icon("close", "sm")}</button></div>`).join("")}
-    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="addStop">${icon("pin")}Add stop</button><button class="btn" id="clear">Clear</button></div>`;
+    ${state.showSteps ? `<div class="steps">${r.legs[0].steps.map(st => `<div class="st"><span>${esc(instruction(st))}</span><small>${fmtDist(st.distance)}</small></div>`).join("")}</div>` : ""}
+    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="stepsBtn">${state.showSteps ? "Hide steps" : "Steps"}</button><button class="btn" id="addStop">${icon("pin")}Add stop</button><button class="btn" id="clear">Clear</button></div>`;
+  sheet.querySelectorAll("[data-along]").forEach(b => b.onclick = () => runAlong(CATEGORIES.find(c => c.id === b.dataset.along)));
+  $("stepsBtn").onclick = () => { state.showSteps = !state.showSteps; renderRouteSheet(); };
   $("avHw").onclick = () => toggleAvoid("highways"); $("avToll").onclick = () => toggleAvoid("tolls");
   $("addStop").onclick = () => { state.pickFor = "stop"; q.value = ""; q.placeholder = "Search for a stop"; q.focus(); };
   sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });

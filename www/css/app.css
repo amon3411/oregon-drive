@@ -270,3 +270,9 @@ body:has(.view.on)::before{content:"";position:fixed;top:0;left:0;right:0;height
 .myplaces .mp button{background:none;border:0;color:var(--dim);padding:6px}
 .qa.avoid{margin-top:10px}
 #compass .ic{color:#d93025;fill:#d93025}
+
+.qa.along{align-items:center;margin-top:10px} .qa.along .dim{flex:none}
+.steps{max-height:30vh;overflow:auto;margin-top:10px;border-top:1px solid var(--line)}
+.steps .st{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.steps small{color:var(--dim);flex:none}
+.actions{flex-wrap:wrap}

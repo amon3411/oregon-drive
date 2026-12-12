@@ -114,3 +114,30 @@ export async function searchNearby(cat, center, signal) {
   if (!best.length && err) throw err;                   // nothing came back and something failed: say so instead of "nothing found"
   const out = best.slice(0, 30); if (out.length) nmemo.set(key, out); return out;
 }
+
+// ---- Search along the route (Google's "Search along the route"): places within ~1.5 km of the line, ordered by how far into the trip they are ----
+export function simplifyLine(coords, max = 24) {
+  if (coords.length <= max) return coords.slice();
+  const out = []; for (let i = 0; i < max; i++) out.push(coords[Math.round(i * (coords.length - 1) / (max - 1))]);
+  return out;
+}
+export const alongQuery = (cat, pts, radius) =>
+  `[out:json][timeout:25];nwr${cat.sel}(around:${radius},${pts.map(([lon, lat]) => `${lat.toFixed(5)},${lon.toFixed(5)}`).join(",")});out center tags 120;`;
+// Meters from the start of `pts` to the polyline vertex nearest `p`.
+export function alongDistance(pts, p) {
+  let best = 0, bd = Infinity, run = 0;
+  for (let i = 0; i < pts.length; i++) { if (i) run += haversine(pts[i - 1], pts[i]); const d = haversine(pts[i], p); if (d < bd) { bd = d; best = run; } }
+  return best;
+}
+export async function searchAlong(cat, coords, signal) {
+  const pts = simplifyLine(coords);
+  let err = null;
+  for (const ep of ENDPOINTS) {
+    try {
+      const j = await fetchJson(`${ep}?data=${encodeURIComponent(alongQuery(cat, pts, 1500))}`, { timeout: 30000, signal });
+      if (overpassFailed(j)) throw new Error("The map data service is busy");
+      return ((j.elements) || []).map(e => parseNearby(e, pts[0])).filter(Boolean).map(r => ({ ...r, dist: alongDistance(pts, r.lngLat) })).sort((a, b) => a.dist - b.dist).slice(0, 30);
+    } catch (e) { err = e; if (e.name === "AbortError") throw e; }
+  }
+  throw err;
+}
