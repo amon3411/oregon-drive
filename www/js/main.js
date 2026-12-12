@@ -32,21 +32,28 @@ function say(text) { try { speechSynthesis.cancel(); speechSynthesis.speak(new S
 
 /* ---------- data refresh (each returns false on failure so polling backs off) ---------- */
 async function refreshIncidents() {
+  let res;
+  try { res = await loadIncidents(); }
+  catch (e) {
+    const why = `${e.name || "Error"}: ${e.message || e}`;
+    $("debug").textContent = "Fetch failed: " + why;
+    if (e.message === "NO_KEY") banner("Add your TripCheck API key in Settings to see incidents and cameras.");
+    else banner("TripCheck request failed (" + why + "). See Settings, Debug.");
+    return e.message === "NO_KEY";
+  }
   try {
-    const { raw, incidents, total } = await loadIncidents();
+    const { raw, incidents } = res;
     $("debug").textContent = JSON.stringify(raw, null, 1).slice(0, 4000);
     state.incidents = incidents;
     cacheSet("incidents", incidents);
     record(incidents);
     updatedAt = new Date();
     setData("inc", incidentsGeoJson(incidents));
-    banner(total === 0 && JSON.stringify(raw).length > 500 ? "TripCheck answered, but the incident format wasn't recognized. See Settings, Debug." : "");
+    banner(incidents.length === 0 && JSON.stringify(raw).length > 500 ? "TripCheck answered, but the incident format wasn't recognized. See Settings, Debug." : "");
     renderAlerts();
     return true;
   } catch (e) {
-    if (e.message === "NO_KEY") banner("Add your TripCheck API key in Settings to see incidents and cameras.");
-    else if (e instanceof TypeError) banner("Can't reach TripCheck right now. In a browser, CORS may block it: use the proxy.");
-    else banner(e.message);
+    banner("Got TripCheck data but couldn't show it (" + (e.message || e) + ")");
     return false;
   }
 }
