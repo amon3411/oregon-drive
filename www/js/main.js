@@ -17,7 +17,7 @@ const $ = id => document.getElementById(id);
 const sheet = $("sheet"), turnEl = $("turn");
 const BEND = [-121.3153, 44.0582];
 const icon = (name, cls = "") => `<svg class="ic ${cls}"><use href="#i-${name}"/></svg>`;
-let userMarker, spoken = {}, updatedAt = null;
+let userMarker, spoken = {}, updatedAt = null, firstFix = false;
 const KIND_ICON = { crash: "alert", closure: "block", police: "alert", weather: "wx", work: "cone", incident: "cone" };
 const hidden = new Set(JSON.parse(store.get("hidden_kinds") || "[]"));
 const applyFilter = () => filterIncidents(Object.keys(KINDS).filter(k => !hidden.has(k)));
@@ -285,6 +285,7 @@ function startLocation() {
   watchLocation((pos, c) => {
     state.userPos = pos;
     if (locMsg) { locMsg = false; banner(""); }
+    if (!firstFix) { firstFix = true; if (map && !state.navOn && inRegion(...pos)) map.easeTo({ center: pos, zoom: Math.max(map.getZoom(), 10), duration: 700 }); }
     if (c && c.speed !== null && c.speed !== undefined) $("spdNum").textContent = Math.round(c.speed * 2.23694);   // m/s to mph
     if (!userMarker) {
       const el = document.createElement("div"); el.className = "me";
@@ -292,7 +293,9 @@ function startLocation() {
     }
     if (map) userMarker.setLngLat(pos).addTo(map);
     navUpdate();
-  }, () => locBanner("Location is off. Allow it in Android settings to get directions from where you are."));
+  }, kind => locBanner(kind === "denied"
+    ? "Location permission is off. In Android: Settings, Apps, Oregon Drive, Permissions, Location, then Allow."
+    : "This device can't provide a location."));
 }
 
 /* ---------- search ---------- */
@@ -330,7 +333,7 @@ async function boot() {
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
   toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
-  $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else locBanner("Waiting for a location fix…"); };
+  $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else { locBanner("Finding your location…"); setTimeout(() => { if (!state.userPos && locMsg) locBanner("Still looking. GPS can take a minute indoors, try near a window."); }, 12000); } };
   $("turnEnd").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
   $("key").value = store.get("tc_key");
@@ -366,6 +369,7 @@ async function boot() {
   setData("rwis", incidentsGeoJson(state.rwis)); setData("dms", incidentsGeoJson(state.dms));
   if (state.nwsGeo) setData("nws", state.nwsGeo);
   applyFilter();
+  startLocation();     // permission prompt + blue dot right away
 
   const ENDPOINTS = ["Incidents", "Cctv/Inventory", "v2/Rwis/Inventory", "v2/Rwis/Status", "Dms/Inventory", "Dms/Status", "RW/Reports"];
   const showApiInfo = () => {
