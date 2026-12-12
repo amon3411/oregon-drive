@@ -2,6 +2,7 @@ import { TC_BASE, REGION } from "./config.js";
 import { store } from "./store.js";
 import { fetchJson, cacheGet, cacheSet } from "./net.js";
 import { inRegion } from "./util.js";
+import { getApiDef, supports } from "./apidef.js";
 
 // Ask the API for just our region (minLon,minLat,maxLon,maxLat): smaller downloads on a phone.
 export const BOUNDS = (() => { const [[w, s], [e, n]] = REGION.bounds; return [w - 0.3, s - 0.3, e + 0.3, n + 0.3].join(","); })();
@@ -13,8 +14,11 @@ export async function tcFetch(path) {
   const key = store.get("tc_key"), proxy = store.get("tc_proxy");
   if (proxy) return fetchJson(`${proxy}${proxy.includes("?") ? "&" : "?"}path=${encodeURIComponent(path)}`);
   if (!key) throw new Error("NO_KEY");
+  if (!supports(path)) throw new Error("Not in your imported API file: " + path.split("?")[0]);
+  const def = getApiDef();
+  const base = def && def.base ? def.base.replace(/\/?$/, "/") : TC_BASE;      // server address from the imported file
   try {
-    return await fetchJson(TC_BASE + path, { headers: { "Ocp-Apim-Subscription-Key": key, Accept: "application/json" } });
+    return await fetchJson(base + path, { headers: { [(def && def.keyHeader) || "Ocp-Apim-Subscription-Key"]: key, Accept: "application/json" } });
   } catch (e) {
     if (e.status === 401 || e.status === 403) throw new Error("TripCheck rejected the API key");
     throw e;

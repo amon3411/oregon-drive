@@ -10,6 +10,7 @@ import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
+import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
 import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
 const $ = id => document.getElementById(id);
@@ -333,6 +334,25 @@ async function boot() {
   poll(refreshNws, POLL.nws);
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
   applyFilter(); loadHereWeather();
+
+  const ENDPOINTS = ["Incidents", "Cctv/Inventory", "v2/Rwis/Inventory", "v2/Rwis/Status", "Dms/Inventory", "Dms/Status", "RW/Reports"];
+  const showApiInfo = () => {
+    const d = getApiDef();
+    if (!d) { $("apiInfo").textContent = "Using the built-in TripCheck settings."; return; }
+    const have = p => d.paths.some(x => x.toLowerCase() === "/" + p.toLowerCase());
+    const missing = ENDPOINTS.filter(p => !have(p));
+    $("apiInfo").innerHTML = `Imported <b>${esc(d.title)}</b> ${esc(d.version)}: ${d.paths.length} endpoints, key header <code>${esc(d.keyHeader || "default")}</code>.` +
+      (missing.length ? ` Not in this file, so skipped: ${esc(missing.join(", "))}.` : " All features the app uses are present.") + ` <a href="#" id="apiReset">Reset</a>`;
+    $("apiReset").onclick = e => { e.preventDefault(); clearApiDef(); showApiInfo(); };
+  };
+  showApiInfo();
+  $("pickApi").onclick = () => $("apiFile").click();
+  $("apiFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const d = parseApiFile(await f.text()); saveApiDef(d); showApiInfo(); }
+    catch (err) { $("apiInfo").textContent = "Couldn't read that file: " + (err.message || err); }
+    e.target.value = "";
+  };
 
   $("save").onclick = () => {
     store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim());
