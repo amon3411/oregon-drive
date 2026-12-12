@@ -6,7 +6,7 @@ import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
-import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute } from "./routing.js";
+import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
@@ -39,7 +39,15 @@ function writeDebug(id) { const [v, max] = dbg[id]; $(id).textContent = (typeof 
 // Location messages clear themselves once a fix arrives.
 let locMsg = false;
 function locBanner(msg) { locMsg = true; banner(msg); }
-function say(text) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) { /* ignore */ } }
+let voiceOn = store.get("voice") !== "off";
+function say(text) { if (!voiceOn) return; try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) { /* ignore */ } }
+// Arrow rotation for a maneuver (the base arrow points up).
+function arrowDeg(m) {
+  const mod = m.modifier || "";
+  if (m.type === "arrive") return 0;
+  return { "uturn": 180, "sharp right": 135, "right": 90, "slight right": 45, "straight": 0, "slight left": -45, "left": -90, "sharp left": -135 }[mod] || 0;
+}
+let follow = true;
 
 /* ---------- data refresh (each returns false on failure so polling backs off) ---------- */
 async function refreshIncidents() {
@@ -273,7 +281,7 @@ function renderRouteSheet() {
 /* ---------- turn-by-turn ---------- */
 function startNav() {
   if (!state.route) return;
-  state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0;
+  state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0; follow = true; hazSpoken = {};
   document.body.classList.add("driving");
   setData("routealt");                                   // drive mode shows just the chosen line
   sheet.style.display = "none"; turnEl.style.display = "flex"; $("speed").style.display = "flex";
@@ -285,7 +293,7 @@ function startNav() {
   startLocation();
 }
 function stopNav() {
-  state.navOn = false; turnEl.style.display = "none"; keepAwake(false);
+  state.navOn = false; turnEl.style.display = "none"; $("hazard").style.display = "none"; $("recenter").style.display = "none"; keepAwake(false);
   document.body.classList.remove("driving");
   if (!state.speed || state.speed < 0.5) $("speed").style.display = "none";
   if (map) map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
@@ -307,6 +315,18 @@ async function reroute() {
     setData("route", { type: "Feature", properties: {}, geometry: state.route.geometry });
   } catch (e) { /* keep the old route and try again later */ }
 }
+let hazSpoken = {};
+const HAZ = { crash: "Crash", closure: "Road closed", police: "Police activity", weather: "Hazardous conditions", work: "Road work", incident: "Incident" };
+function hazardCheck() {
+  const all = state.incidents.filter(x => x.kind !== "work" && x.kind !== "incident");
+  const ahead = hazardsAhead(state.route, state.userPos, all, 12000, 300).filter(h => h.dist > 100);
+  const el = $("hazard");
+  if (!ahead.length) { el.style.display = "none"; return; }
+  const h = ahead[0], label = HAZ[h.inc.kind] || "Incident";
+  $("hazardTxt").textContent = `${label} ahead in ${fmtDist(h.dist)}`;
+  el.style.display = "flex";
+  if (!hazSpoken[h.inc.id] && h.dist < 8000) { hazSpoken[h.inc.id] = 1; say(`${label} ahead in ${fmtDist(h.dist)}`); }
+}
 function navUpdate() {
   if (!state.navOn || !state.userPos) return;
   // More than ~150 m from the route for 4 fixes in a row: ask for a new route (at most every 15 s).
@@ -315,13 +335,20 @@ function navUpdate() {
   while (state.stepIdx < steps.length - 1 && haversine(state.userPos, steps[state.stepIdx].maneuver.location) < 30) state.stepIdx++;
   const s = steps[state.stepIdx]; if (!s) return;
   const d = haversine(state.userPos, s.maneuver.location);
-  $("turnDist").textContent = `In ${fmtDist(d)}`; $("turnTxt").textContent = instruction(s);
+  $("turnDist").textContent = fmtDist(d); $("turnTxt").textContent = instruction(s);
+  $("turnIc").style.transform = `rotate(${arrowDeg(s.maneuver)}deg)`;
+  const nx = steps[state.stepIdx + 1];
+  $("turnThen").textContent = nx && nx.maneuver.type !== "arrive" && s.distance < 600 ? "Then " + instruction(nx).toLowerCase() : "";
   let rem = d; for (let k = state.stepIdx; k < steps.length; k++) rem += steps[k].distance;
   updateDriveBar(rem);
-  if (d < 450 && !spoken[state.stepIdx]) { spoken[state.stepIdx] = 1; say(`In ${fmtDist(d)}, ${instruction(s)}`); }
+  // Spoken prompts: far (about 0.5 mi), near (about 300 ft) and at the turn.
+  const stage = d < 60 ? 3 : d < 150 ? 2 : d < 800 ? 1 : 0, key = state.stepIdx + ":" + stage;
+  if (stage && !spoken[key] && !(stage === 1 && s.distance < 300)) { spoken[key] = 1; say(stage === 3 ? instruction(s) : `In ${fmtDist(d)}, ${instruction(s)}`); }
   if (s.maneuver.type === "arrive" && d < 40) { say("You have arrived"); stopNav(); return; }
+  hazardCheck();
   // Follow the car: heading up while moving, tilted, zoomed out a little at highway speed.
   const v = state.speed || 0, moving = v > 1.5 && typeof state.heading === "number" && isFinite(state.heading);
+  if (!follow) return;
   map.easeTo({ center: state.userPos, zoom: v > 25 ? 14.5 : v > 12 ? 15.5 : 16.5, pitch: 45, bearing: moving ? state.heading : map.getBearing(),
     padding: { top: 180, bottom: 120, left: 0, right: 0 }, duration: 900 });
 }
@@ -386,6 +413,10 @@ async function boot() {
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
   toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
   $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else { locBanner("Finding your location…"); setTimeout(() => { if (!state.userPos && locMsg) locBanner("Still looking. GPS can take a minute indoors, try near a window."); }, 12000); } };
+  const muteUi = () => { $("dbMute").classList.toggle("off", !voiceOn); $("dbMute").innerHTML = `<svg class="ic"><use href="#i-${voiceOn ? "vol" : "mute"}"/></svg>`; };
+  muteUi();
+  $("dbMute").onclick = () => { voiceOn = !voiceOn; store.set("voice", voiceOn ? "on" : "off"); if (!voiceOn) { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } } muteUi(); };
+  $("recenter").onclick = () => { follow = true; $("recenter").style.display = "none"; navUpdate(); };
   $("turnEnd").onclick = $("dbExit").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
   $("key").value = store.get("tc_key");
@@ -418,6 +449,7 @@ async function boot() {
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
   await mapReady;
+  map.on("dragstart", ev => { if (state.navOn && ev.originalEvent) { follow = false; $("recenter").style.display = "flex"; } });
   setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));
   setData("rwis", incidentsGeoJson(state.rwis)); setData("dms", incidentsGeoJson(state.dms));
   if (state.nwsGeo) setData("nws", state.nwsGeo);

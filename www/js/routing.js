@@ -68,3 +68,21 @@ export function distToRoute(route, pos) {
   for (const c of route.geometry.coordinates) { const d = haversine(pos, c); if (d < best) best = d; }
   return best;
 }
+
+// Incidents ahead of the driver on the route: [{inc, dist}] with dist in meters along the route, nearest first.
+export function hazardsAhead(route, pos, incidents, maxM = 12000, nearM = 300) {
+  if (!route || !pos) return [];
+  const c = route.geometry.coordinates;
+  let ui = 0, bd = Infinity;
+  for (let i = 0; i < c.length; i++) { const d = haversine(pos, c[i]); if (d < bd) { bd = d; ui = i; } }
+  const cum = [0]; for (let i = ui + 1; i < c.length; i++) cum.push(cum[cum.length - 1] + haversine(c[i - 1], c[i]));
+  const out = [];
+  for (const x of incidents) {
+    for (let i = ui; i < c.length; i += 3) {
+      const along = cum[i - ui];
+      if (along > maxM) break;
+      if (haversine(c[i], [x.lon, x.lat]) < nearM) { out.push({ inc: x, dist: along }); break; }
+    }
+  }
+  return out.sort((a, b) => a.dist - b.dist);
+}
