@@ -34,6 +34,7 @@ function show(view, push = true) {
   document.querySelectorAll(".view").forEach(n => n.classList.toggle("on", n.id === view));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
   if (view === "vAlerts") renderAlerts();
+  if (view === "vYou") renderYou();
 }
 // Debug boxes: raw data is only turned into text when the Debug section is open (it can be large).
 const dbg = {};
@@ -322,6 +323,24 @@ function renderMyPlaces() {
   el.innerHTML = rows.length ? rows.map((r, n) => `<div class="mp" data-n="${n}">${icon(r.ic, "sm")}<span><b>${esc(r.name.split(",")[0])}</b><small>${r.tag}</small></span><button data-x="${n}" aria-label="Remove">${icon("close", "sm")}</button></div>`).join("") : `<div class="dim small">Nothing saved yet. Open a place and tap Save, or set Home and Work from the search box.</div>`;
   el.querySelectorAll(".mp").forEach(n => n.onclick = () => { const r = rows[+n.dataset.n]; $("poiPanel").style.display = "none"; $("lyPoi").classList.remove("on"); setDest(r.lngLat, r.name); });
   el.querySelectorAll("[data-x]").forEach(n => n.onclick = ev => { ev.stopPropagation(); const r = rows[+n.dataset.x]; if (r.k === "star") MP.toggleSaved(store, r.name, r.lngLat); else MP.clearSlot(store, r.k); drawSaved(); });
+}
+// "You" tab: Home and Work, starred places, and recent places, in lists like Google Maps.
+function renderYou() {
+  const my = MP.load(store), rec = recents();
+  const row = (ic, name, sub, attrs, x) => `<div class="yr" ${attrs} tabindex="0" role="button">${icon(ic)}<span><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span>${x || ""}</div>`;
+  const slot = (k, label, ic) => my[k] ? row(ic, label, my[k].name.split(",").slice(0, 2).join(","), `data-go="${k}"`, `<button class="rm" data-clr="${k}" aria-label="Remove ${label}">${icon("close", "sm")}</button>`) : row(ic, label, "Set address", `data-set="${k}"`);
+  $("youSlots").innerHTML = slot("home", "Home", "home") + slot("work", "Work", "work");
+  $("youSaves").innerHTML = my.saved.length ? my.saved.map((s, i) => row("star", s.name.split(",")[0], s.name.split(",").slice(1, 3).join(","), `data-sv="${i}"`, `<button class="rm" data-unsave="${i}" aria-label="Remove ${esc(s.name.split(",")[0])}">${icon("close", "sm")}</button>`)).join("") : `<div class="dim small yempty">No saved places yet. Open a place and tap Save.</div>`;
+  $("youRecent").innerHTML = rec.length ? rec.map((r, i) => row("clock", r.name.split(",")[0], r.name.split(",").slice(1, 3).join(","), `data-rc="${i}"`)).join("") : `<div class="dim small yempty">Places you search for show up here.</div>`;
+  const go = p => { show("map"); setDest(p.lngLat, p.name); };
+  $("vYou").querySelectorAll("[data-go]").forEach(n => n.onclick = () => go(my[n.dataset.go]));
+  $("vYou").querySelectorAll("[data-sv]").forEach(n => n.onclick = () => go(my.saved[+n.dataset.sv]));
+  $("vYou").querySelectorAll("[data-rc]").forEach(n => n.onclick = () => go(rec[+n.dataset.rc]));
+  $("vYou").querySelectorAll("[data-set]").forEach(n => n.onclick = () => { show("map"); state.pickFor = n.dataset.set; q.value = ""; q.placeholder = `Search for your ${n.dataset.set} address`; q.focus(); });
+  $("vYou").querySelectorAll("[data-clr]").forEach(n => n.onclick = ev => { ev.stopPropagation(); MP.clearSlot(store, n.dataset.clr); drawSaved(); renderYou(); });
+  $("vYou").querySelectorAll("[data-unsave]").forEach(n => n.onclick = ev => { ev.stopPropagation(); const s = my.saved[+n.dataset.unsave]; MP.toggleSaved(store, s.name, s.lngLat); drawSaved(); renderYou(); });
+  $("vYou").querySelectorAll(".yr").forEach(n => n.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); n.click(); } });
+  $("youClear").onclick = () => { store.set("recent", "[]"); renderYou(); };
 }
 function drawSaved() {
   renderMyPlaces(); setData("saved", MP.mapPoints(MP.load(store))); }
@@ -647,7 +666,7 @@ function focusRows() {
   const my = MP.load(store), rows = [];
   const rec = recents(), seen = new Set();
   my.saved.forEach(s => { seen.add(s.name); rows.push({ ...s, tag: "Saved", ic: "star" }); });
-  rec.filter(r => !seen.has(r.name)).forEach(r => { seen.add(r.name); rows.push({ ...r, tag: "Recent", ic: "pin", rm: 1 }); });
+  rec.filter(r => !seen.has(r.name)).forEach(r => { seen.add(r.name); rows.push({ ...r, tag: "Recent", ic: "clock", rm: 1 }); });
   QUICK.filter(p => !seen.has(p.name)).forEach(p => rows.push({ ...p, tag: "Popular", ic: "pin" }));
   return { my, rows };
 }
@@ -655,8 +674,9 @@ function showFocus() {
   if (q.value.trim()) return;
   const { my, rows } = focusRows();
   const slot = (k, label) => my[k] ? `<button data-slot="${k}" class="slot">${icon(k)}<b>${label}</b><small>${esc(my[k].name.split(",")[0])}</small></button>` : `<button data-slot="${k}" data-set="1" class="slot dimslot">${icon(k)}<b>${label}</b><small>Set</small></button>`;
+  let lastTag = "";
   results.innerHTML = `<div class="slots">${slot("home", "Home")}${slot("work", "Work")}</div>` +
-    rows.map((r, i) => `<div data-r="${i}" class="rr">${icon(r.ic, "sm")}<span>${esc(r.name)}</span><small>${r.tag}</small>${r.rm ? `<button class="rm" data-rm="${i}" aria-label="Remove">${icon("close", "sm")}</button>` : ""}</div>`).join("");
+    rows.map((r, i) => `${r.tag !== lastTag ? `<div class="sechead">${(lastTag = r.tag) === "Popular" ? "Popular places" : r.tag === "Saved" ? "Saved" : "Recent"}</div>` : ""}<div data-r="${i}" class="rr">${icon(r.ic, "sm")}<span>${esc(r.name)}</span>${r.rm ? `<button class="rm" data-rm="${i}" aria-label="Remove">${icon("close", "sm")}</button>` : ""}</div>`).join("");
   results.style.display = "block";
   results.querySelectorAll("[data-slot]").forEach(n => n.onclick = () => {
     const k = n.dataset.slot;
@@ -670,7 +690,8 @@ function showFocus() {
   });
   results.querySelectorAll("[data-r]").forEach(n => n.onclick = () => { const r = rows[+n.dataset.r]; results.style.display = "none"; q.value = r.name.split(",")[0]; q.blur(); setDest(r.lngLat, r.name); });
 }
-q.addEventListener("focus", showFocus);
+q.addEventListener("focus", () => { document.body.classList.add("searching"); showFocus(); });
+q.addEventListener("blur", () => setTimeout(() => document.body.classList.remove("searching"), 250));
 q.addEventListener("input", () => {
   clearTimeout(timer);
   if (q.value.trim().length < 2) { results.style.display = "none"; return; }
