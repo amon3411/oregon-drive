@@ -15,7 +15,7 @@ import { poll, cacheGet, cacheSet } from "./net.js";
 import { speedLimitAt } from "./speedlimit.js";
 import { loadPois, poiGeoJson, POI_KINDS, CATEGORIES, searchNearby, searchAlong } from "./poi.js";
 import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
-import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
+import { loadRwis, loadDms, loadReports, describeRwis, describeReport, sentence, signLines, rwisFacts, reportFacts, factRows, clean } from "./roadwx.js";
 
 const $ = id => document.getElementById(id);
 const sheet = $("sheet"), turnEl = $("turn");
@@ -254,11 +254,13 @@ function passCards() {
     const st = nearest(state.rwis, p.lngLat, 15000), sg = nearest(state.dms.filter(d => d.msg), p.lngLat, 15000), cam = nearest(state.cameras, p.lngLat, 8000);
     const inc = state.incidents.filter(x => haversine(p.lngLat, [x.lon, x.lat]) < 15000);
     const rep = nearest(state.reports, p.lngLat, 25000);
-    let chips = "";
-    if (rep) chips += `<span class="chip-warn ${rep.chains ? "chip-bad" : "chip-ok"}">${icon(rep.chains ? "alert" : "wx", "sm")}${esc(describeReport(rep))}</span>`;
-    if (st) chips += `<span class="chip-warn ${st.icy ? "" : "chip-ok"}">${icon("temp", "sm")}${esc(describeRwis(st))}</span>`;
-    if (inc.length) chips += `<span class="chip-warn chip-bad">${icon("alert", "sm")}${inc.length} incident${inc.length > 1 ? "s" : ""}</span>`;
-    return `<div class="pass"><div class="t">${esc(p.name)}</div>${sg ? `<div class="s">Sign: ${esc(sg.msg)}</div>` : ""}<div class="rowline">${chips || `<span class="dim small">No station data nearby yet</span>`}</div>
+    const status = rep ? (rep.chains ? ["bad", "alert", "Chains or traction tires required"] : ["ok", "wx", "No chain rules posted"]) : null;
+    const facts = [...(rep ? reportFacts(rep) : []), ...(st ? [["Station", describeRwis(st)]] : []), ...(inc.length ? [["Incidents", `${inc.length} nearby`]] : [])];
+    const sign = sg ? signLines(sg) : [];
+    return `<div class="pass"><div class="t">${esc(p.name)}</div>
+      ${status ? `<span class="chip-warn ${status[0] === "bad" ? "chip-bad" : "chip-ok"}">${icon(status[1], "sm")}${esc(status[2])}</span>` : ""}
+      ${facts.length ? `<div class="facts">${factRows(facts.map(([k, v]) => [esc(k), esc(v)]))}</div>` : `<div class="dim small" style="margin-top:8px">No station data nearby yet</div>`}
+      ${sign.length ? `<div class="signbox">${icon("sign", "sm")}<div>${sign.map(l => `<div>${esc(l)}</div>`).join("")}</div></div>` : ""}
       <div class="go"><button data-p="${i}">Show on map</button>${cam ? `<button data-pc="${i}">Camera</button>` : ""}</div></div>`;
   }).join("");
 }
@@ -730,7 +732,7 @@ async function boot() {
 
   const mapReady = createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
-      .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
+      .setHTML(`<div class="pc"><b>${esc(sentence(p.title))}</b><div class="pl dim">${esc(clean(p.detail))}</div></div>`).addTo(map),
     onFoundClick: i => { if (cat) pickFound(i); },
     onSavedClick: (i, kind) => { const my = MP.load(store), s = kind === "home" ? my.home : kind === "work" ? my.work : my.saved[i]; if (s && !state.navOn) setDest(s.lngLat, s.name); },
     onPoiClick: (p, lngLat) => {
@@ -741,8 +743,14 @@ async function boot() {
     onStationClick: (p, lngLat) => {
       const s = (p.kind === "dms" ? state.dms : state.rwis).find(x => String(x.id) === String(p.id));
       if (!s) return;
-      const body = s.kind === "dms" ? (s.msg ? esc(s.msg) : "<span class='dim'>Sign is blank</span>") : esc(describeRwis(s)) + (s.icy ? `<div class="chip-warn" style="margin-top:8px">${icon("temp", "sm")}Freezing: watch for ice</div>` : "");
-      new maplibregl.Popup({ maxWidth: "260px" }).setLngLat(lngLat).setHTML(`<b>${esc(s.name)}</b><div class="small" style="margin-top:4px">${body}</div>`).addTo(map);
+      let body;
+      if (s.kind === "dms") body = s.msg ? signLines(s).map(l => `<div class="pl">${esc(l)}</div>`).join("") : "<span class='dim'>Sign is blank</span>";
+      else {
+        const rep = nearest(state.reports, [s.lon, s.lat], 6000);
+        body = `<div class="facts">${factRows([...rwisFacts(s), ...(rep ? reportFacts(rep) : [])].map(([k, v]) => [esc(k), esc(v)]))}</div>` +
+          (s.icy ? `<div class="chip-warn" style="margin-top:8px">${icon("temp", "sm")}Freezing: watch for ice</div>` : "") + (rep && rep.chains ? `<div class="chip-warn chip-bad" style="margin-top:8px">${icon("alert", "sm")}Chains or traction tires required</div>` : "");
+      }
+      new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat).setHTML(`<div class="pc"><b>${esc(s.name)}</b>${s.route ? `<span class="dim small">${esc(s.route)}</span>` : ""}${body}</div>`).addTo(map);
     },
     onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
     onRouteClick: i => { if (!state.navOn && state.routes) selectRoute(i, false); },

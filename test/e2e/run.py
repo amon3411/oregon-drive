@@ -318,10 +318,18 @@ def routing_fallback(pw):
     ok(a.visible("#startNav"), "route should still be shown after falling back: " + a.text("#sheet"))
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def alerts_layout(pw):
+    net = Net(); a = App(pw, net)
+    a.page.click('nav [data-v="vAlerts"]'); a.page.wait_for_timeout(800)
+    w = a.page.evaluate("[document.querySelector('#vAlerts').scrollWidth, document.querySelector('#vAlerts').clientWidth]")
+    ok(w[0] <= w[1] + 1, f"Alerts must not scroll sideways: {w}")
+    ok(a.page.evaluate("document.querySelector('#vAlerts').scrollLeft") == 0, "Alerts view should not be shifted")
+    a.shot("alerts-layout"); ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, alerts_layout, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

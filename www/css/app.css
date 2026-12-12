@@ -73,7 +73,7 @@ button{font:inherit;color:inherit}
 #turn button .ic{width:20px;height:20px}
 
 /* tab pages */
-.view{position:absolute;inset:0 0 calc(var(--nav) + env(safe-area-inset-bottom)) 0;z-index:15;display:none;overflow:auto;background:var(--bg);padding:calc(24px + env(safe-area-inset-top)) 16px 24px}
+.view{overflow-x:hidden;position:absolute;inset:0 0 calc(var(--nav) + env(safe-area-inset-bottom)) 0;z-index:15;display:none;overflow:auto;background:var(--bg);padding:calc(24px + env(safe-area-inset-top)) 16px 24px}
 .view.on{display:block}
 .view h1{margin:0;font-size:28px;font-weight:400}
 .section{margin:22px 0 2px;font-size:13px;font-weight:500;letter-spacing:.4px;color:var(--dim);text-transform:uppercase}
@@ -326,3 +326,18 @@ body.searching #search{z-index:40}
 .yr small{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .yr .rm{background:none;border:0;color:var(--dim);padding:10px;margin:-6px}
 .yempty{padding:12px 0}
+
+/* Readable pass cards, sign text and map popups */
+.view *{min-width:0;overflow-wrap:anywhere}
+.pass .facts,.pc .facts{margin-top:10px}
+.fr{display:grid;grid-template-columns:92px 1fr;gap:10px;padding:5px 0;font-size:14px;line-height:1.35}
+.fr span{color:var(--dim)} .fr b{font-weight:400}
+.pc .fr{grid-template-columns:78px 1fr;font-size:13px;padding:3px 0}
+.signbox{display:flex;gap:10px;align-items:flex-start;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--acc-weak);font-size:14px;line-height:1.35}
+.signbox .ic{flex:none;margin-top:2px;color:var(--acc)}
+.signbox>div>div+div{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line)}
+.pc{display:flex;flex-direction:column;gap:4px;font-size:14px;line-height:1.35}
+.pc>b{font-size:15px;font-weight:500}
+.pc .pl{padding:2px 0}
+.pc .pl+.pl{border-top:1px dashed var(--line);padding-top:4px}
+.maplibregl-popup-content{border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}

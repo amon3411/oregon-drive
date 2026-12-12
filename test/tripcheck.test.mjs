@@ -221,3 +221,12 @@ test("route simplification and along-route distance", () => {
   assert.equal(s.length, 10); assert.deepEqual(s[0], line[0]); assert.deepEqual(s[9], line[99]);
   assert.ok(alongDistance(s, line[99]) > alongDistance(s, line[10]));
 });
+
+import { sentence, signLines, reportFacts } from "../www/js/roadwx.js";
+test("sign and report text becomes readable", () => {
+  assert.equal(sentence("CHAINS REQUIRED ON US 20"), "Chains required on US-20");
+  assert.deepEqual(signLines({ phases: ["SNOW ZONE CHAINS REQUIRED", "TRACTION TIRES ALLOWED UNDER 10000 GVW"] }), ["Snow zone chains required", "Traction tires allowed under 10000 GVW"]);
+  const f = reportFacts({ road: "Packed snow", wx: "Snow flurries", snowIn: 18, rules: ["Chains Required. Vehicles towing must use chains.", "<No Snow Zone>"] });
+  assert.deepEqual(f.map(x => x[0]), ["Road", "Weather", "Rules"]);
+  assert.ok(f.every(x => !/[<>]/.test(x[1])));
+});

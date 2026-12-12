@@ -54,17 +54,20 @@ export async function loadRwis() {
 
 // ---- Message signs ----
 export function normalizeDms(inv, stat) {
-  const msg = {};
+  const msg = {}, phases = {};
   ((stat && stat.dmsItems) || []).forEach(d => {
     const m = d.dmsCurrentMessage || {};
     const lines = ["phase1Line1", "phase1Line2", "phase1Line3", "phase2Line1", "phase2Line2", "phase2Line3"].map(k => (m[k] || "").trim()).filter(Boolean);
     msg[String(d["device-id"])] = [...new Set(lines)].join(" / ");
+    // Lines of one phase read as one sentence; a sign usually alternates between two phases.
+    const phase = n => ["Line1", "Line2", "Line3"].map(k => (m[`phase${n}${k}`] || "").trim()).filter(Boolean).join(" ");
+    phases[String(d["device-id"])] = [...new Set([phase(1), phase(2)].filter(Boolean))];
   });
   const out = [];
   ((inv && inv["dms-inventory-items"]) || []).forEach(d => {
     const lat = parseFloat(d.latitude), lon = parseFloat(d.longitude);
     if (!isFinite(lat) || !isFinite(lon)) return;
-    out.push({ id: String(d["device-id"]), lat, lon, kind: "dms", name: d["device-name"] || "Message sign", route: d["route-id"] || "", msg: msg[String(d["device-id"])] || "" });
+    out.push({ id: String(d["device-id"]), lat, lon, kind: "dms", name: d["device-name"] || "Message sign", route: d["route-id"] || "", msg: msg[String(d["device-id"])] || "", phases: phases[String(d["device-id"])] || [] });
   });
   return out;
 }
@@ -111,7 +114,42 @@ export function describeRwis(s) {
   if (s.visMi !== null && s.visMi < 3) bits.push(`visibility ${s.visMi} mi`);
   return bits.join(" · ") || "No readings";
 }
-const clean = t => String(t || "").replace(/<[^>]*>?/g, " ").replace(/\s+/g, " ").trim();   // some ODOT texts carry stray "<...>" markup
+export const clean = t => String(t || "").replace(/<[^>]*>?/g, " ").replace(/\s+/g, " ").trim();   // some ODOT texts carry stray "<...>" markup
 export function describeReport(r) {
   return [r.road, r.wx, ...r.rules, r.snowIn ? `${r.snowIn} in snow` : ""].map(clean).filter(Boolean).join(" · ") || "No details";
 }
+
+// ---- Readable text for signs and reports ----
+// Signs are ALL CAPS fragments ("CHAINS / REQUIRED / US 20"). Show them as ordinary sentences, keeping road names and units readable.
+export function sentence(t) {
+  const x = clean(t).toLowerCase()
+    .replace(/\b(us|or|i)[- ]?(\d+)\b/g, (_, a, n) => `${a.toUpperCase()}-${n}`)
+    .replace(/\b(gvw|odot|dmv|rv|ev|hov)\b/g, w => w.toUpperCase())
+    .replace(/\b(mph|mi)\b/g, "$1")
+    .replace(/\bw\/\b/g, "with");
+  return x.replace(/(^|[.!?]\s+)([a-z])/g, (_, a, c) => a + c.toUpperCase());
+}
+export function signLines(sign) {
+  const list = sign && sign.phases && sign.phases.length ? sign.phases : String((sign && sign.msg) || "").split(" / ");
+  return list.map(sentence).filter(Boolean);
+}
+// Label / value rows for a road station reading.
+export function rwisFacts(s) {
+  const f = [];
+  if (s.surface !== null) f.push(["Road surface", `${s.surface}°F`]);
+  if (s.air !== null) f.push(["Air", `${s.air}°F`]);
+  if (s.precip) f.push(["Precipitation", sentence(s.precip)]);
+  if (s.windMph !== null) f.push(["Wind", `${s.windMph} mph`]);
+  if (s.visMi !== null) f.push(["Visibility", `${s.visMi} mi`]);
+  return f;
+}
+// Label / value rows for a road condition report: what the road is like, the weather, and the rules.
+export function reportFacts(r) {
+  const f = [];
+  if (r.road) f.push(["Road", sentence(r.road)]);
+  const wx = [r.wx && sentence(r.wx), r.snowIn ? `${r.snowIn} in of snow` : ""].filter(Boolean).join(" · ");
+  if (wx) f.push(["Weather", wx]);
+  r.rules.map(clean).filter(Boolean).forEach((x, i) => f.push([i ? "" : "Rules", x]));
+  return f;
+}
+export const factRows = facts => facts.map(([k, v]) => `<div class="fr"><span>${k}</span><b>${v}</b></div>`).join("");
