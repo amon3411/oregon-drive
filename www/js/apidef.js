@@ -34,12 +34,19 @@ function fromYaml(text) {
   return out;
 }
 
+// A real key, if the file happens to carry one: "Ocp-Apim-Subscription-Key: <key>", "subscription-key=<key>", or a bare 32-character hex string.
+// (Plain OpenAPI exports only name the header and hold no key.)
+export function findKey(text) {
+  const m = text.match(/subscription-key["']?\s*[:=]\s*["']?([0-9a-f]{32})/i) || text.match(/\b([0-9a-f]{32})\b/i);
+  return m ? m[1] : "";
+}
 export function parseApiFile(text) {
   const t = text.trim();
   const d = t.startsWith("{") ? fromJson(JSON.parse(t)) : fromYaml(t);
   if (!d.paths.length) throw new Error("No endpoints found. Is this an OpenAPI file?");
   const https = d.urls.find(u => /^https:/i.test(u));
   d.base = (https || d.urls[0] || "").replace(/\/+$/, "");
+  d.key = findKey(t);
   return d;
 }
 

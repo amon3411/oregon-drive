@@ -508,9 +508,17 @@ async function boot() {
   };
   showApiInfo();
   $("pickApi").onclick = () => $("apiFile").click();
+  $("pasteKey").onclick = async () => {
+    try { const t = (await navigator.clipboard.readText()).trim(); if (!t) throw new Error("empty"); $("key").value = t; $("key").type = "text"; }
+    catch (e) { $("key").focus(); alert("Couldn't read the clipboard. Long-press the key box and choose Paste."); }
+  };
   $("apiFile").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    try { const d = parseApiFile(await f.text()); saveApiDef(d); showApiInfo(); }
+    try {
+      const d = parseApiFile(await f.text()); saveApiDef(d); showApiInfo();
+      if (d.key) { $("key").value = d.key; store.set("tc_key", d.key); $("apiInfo").innerHTML += " <b>Key found in the file and filled in.</b>"; }
+      else $("apiInfo").innerHTML += " This file only names the key header; it holds no key. Use <b>Paste key</b> above.";
+    }
     catch (err) { $("apiInfo").textContent = "Couldn't read that file: " + (err.message || err); }
     e.target.value = "";
   };

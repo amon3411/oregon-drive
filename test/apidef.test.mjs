@@ -43,3 +43,10 @@ test("real TripCheck YAML export parses the same as the JSON", { skip: !existsSy
   assert.equal(y.base, j.base); assert.equal(y.keyHeader, "Ocp-Apim-Subscription-Key"); assert.equal(y.paths.length, j.paths.length);
 });
 test("rejects non-API files", () => assert.throws(() => parseApiFile("hello: world")));
+
+import { findKey } from "../www/js/apidef.js";
+test("findKey pulls a real key if a file carries one, and ignores header names", () => {
+  assert.equal(findKey('{"headers":{"Ocp-Apim-Subscription-Key":"0123456789abcdef0123456789abcdef"}}'), "0123456789abcdef0123456789abcdef");
+  assert.equal(findKey("https://x/y?subscription-key=ABCDEF0123456789ABCDEF0123456789"), "ABCDEF0123456789ABCDEF0123456789");
+  assert.equal(findKey('{"name":"Ocp-Apim-Subscription-Key","in":"header"}'), "");
+});
