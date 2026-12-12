@@ -1,7 +1,11 @@
-import { TC_BASE } from "./config.js";
+import { TC_BASE, REGION } from "./config.js";
 import { store } from "./store.js";
-import { fetchJson } from "./net.js";
+import { fetchJson, cacheGet, cacheSet } from "./net.js";
 import { inRegion } from "./util.js";
+
+// Ask the API for just our region (minLon,minLat,maxLon,maxLat): smaller downloads on a phone.
+export const BOUNDS = (() => { const [[w, s], [e, n]] = REGION.bounds; return [w - 0.3, s - 0.3, e + 0.3, n + 0.3].join(","); })();
+export const withBounds = path => `${path}${path.includes("?") ? "&" : "?"}Bounds=${BOUNDS}`;
 
 // Fetch a TripCheck endpoint. In the Android app, CapacitorHttp makes fetch() native, so there is no CORS problem.
 // In a plain browser you may need the optional proxy (see api/tripcheck.js).
@@ -10,7 +14,7 @@ export async function tcFetch(path) {
   if (proxy) return fetchJson(`${proxy}${proxy.includes("?") ? "&" : "?"}path=${encodeURIComponent(path)}`);
   if (!key) throw new Error("NO_KEY");
   try {
-    return await fetchJson(TC_BASE + path, { headers: { "Ocp-Apim-Subscription-Key": key } });
+    return await fetchJson(TC_BASE + path, { headers: { "Ocp-Apim-Subscription-Key": key, Accept: "application/json" } });
   } catch (e) {
     if (e.status === 401 || e.status === 403) throw new Error("TripCheck rejected the API key");
     throw e;
@@ -33,7 +37,30 @@ export function classify(text) {
   return "incident";
 }
 
-export function normalizeIncidents(raw) {
+// Parser for the documented response (TripCheck API v1 spec): { incidents: [ { headline, comments,
+// "event-type-id", location: { "location-name", "route-id", "start-location": { "start-lat", "start-long" } } } ] }.
+// `meta` maps event type / subtype ids to names (from /Incidents/Metadata) so categories use ODOT's own wording.
+export function normalizeIncidentsV1(raw, meta = {}) {
+  const out = [];
+  ((raw && raw.incidents) || []).forEach((r, i) => {
+    const loc = r.location || {}, st = loc["start-location"] || {};
+    const lat = parseFloat(st["start-lat"]), lon = parseFloat(st["start-long"]);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    const typ = meta[r["event-type-id"]] || "", sub = meta[r["event-subtype-id"]] || "";
+    const text = [r.headline, r.comments, typ, sub, r["impact-desc"]].join(" ").toLowerCase();
+    out.push({
+      id: String(r["incident-id"] || i), lat, lon,
+      title: r.headline || typ || "Incident",
+      detail: [loc["location-name"], r.comments].filter(Boolean).join(" · "),
+      route: loc["route-id"] || "",
+      kind: classify(text)
+    });
+  });
+  return out;
+}
+
+export function normalizeIncidents(raw, meta) {
+  if (raw && Array.isArray(raw.incidents) && raw.incidents.some(r => r && r.location && r.location["start-location"])) return normalizeIncidentsV1(raw, meta);
   let list = Array.isArray(raw) ? raw : (raw && (raw.incidents || raw.Incidents || raw.data)) || [];
   if (!Array.isArray(list)) list = Object.values(raw || {}).find(Array.isArray) || [];
   const out = [];
@@ -63,9 +90,20 @@ export function normalizeIncidents(raw) {
   return out;
 }
 
+// Id to name tables (event types and subtypes) change rarely: cached for a day.
+async function incidentMeta() {
+  const hit = cacheGet("meta:inc", 24 * 3600000);
+  if (hit) return hit;
+  try {
+    const raw = await tcFetch("Incidents/Metadata"), it = (raw && raw["incident-metadata-items"]) || {}, m = {};
+    [...(it["event-types"] || []), ...(it["event-subtypes"] || [])].forEach(x => { m[x.id] = x.name; });
+    cacheSet("meta:inc", m); return m;
+  } catch (e) { return {}; }      // names are a nicety: never block incidents on them
+}
+
 export async function loadIncidents() {
-  const raw = await tcFetch("Incidents");
-  return { raw, incidents: normalizeIncidents(raw).filter(x => inRegion(x.lon, x.lat)) };
+  const [raw, meta] = await Promise.all([tcFetch(withBounds("Incidents?IsActive=True")), incidentMeta()]);
+  return { raw, incidents: normalizeIncidents(raw, meta).filter(x => inRegion(x.lon, x.lat)) };
 }
 
 // ---- Cameras (ODOT CCTV inventory) ----
@@ -112,7 +150,7 @@ export async function loadCameras() {
   let lastErr;
   for (const path of CAMERA_PATHS) {
     try {
-      const raw = await tcFetch(path);
+      const raw = await tcFetch(withBounds(path));
       return { raw, cameras: normalizeCameras(raw).filter(c => inRegion(c.lon, c.lat)) };
     } catch (e) { lastErr = e; if (e.message === "NO_KEY") throw e; }
   }

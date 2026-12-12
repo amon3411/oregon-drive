@@ -2,7 +2,7 @@
 // Keeps the API key on the server and adds CORS headers so the app can call it from a browser.
 // Set TRIPCHECK_KEY in the Vercel project's environment variables.
 
-const ALLOWED = /^(Incidents|TLE\/Events|Cctv\/Inventory|Dms\/Inventory|Dms\/Status|Rwis\/Inventory|Rwis\/Status)$/i;
+const ALLOWED = /^(Incidents|Incidents\/Metadata|Cctv\/Inventory|Dms\/Inventory|Dms\/Status|Rwis\/Inventory|Rwis\/Status|v2\/Rwis\/Inventory|v2\/Rwis\/Status|RW\/Reports|RW\/Metadata)(\?[A-Za-z0-9=&,.\-%]*)?$/i;
 
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");

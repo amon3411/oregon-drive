@@ -1,115 +1,116 @@
-import { tcFetch, findRecords } from "./tripcheck.js";
+import { tcFetch, withBounds } from "./tripcheck.js";
 import { cacheGet, cacheSet } from "./net.js";
 
-// Road weather stations (RWIS) and electronic message signs (DMS) from the TripCheck API.
-// The guide lists each as an Inventory feed (daily) plus a Status feed (5 min / 1 min), but not the exact URL
-// paths or field names, so this tries the likely paths and picks fields by name. Check Settings, Debug.
-export const PATHS = {
-  rwisInv: ["Rwis/Inventory", "RWIS/Inventory"], rwisStat: ["Rwis/Status", "RWIS/Status"],
-  dmsInv: ["Dms/Inventory", "DMS/Inventory"], dmsStat: ["Dms/Status", "DMS/Status"]
-};
+// Road weather stations (RWIS v2), message signs (DMS) and road condition reports (RW/Reports).
+// Field names and units follow the TripCheck API v1 spec. Inventory lists change about daily, so they are cached 24 h.
 
-async function tryPaths(paths) {
-  let last;
-  for (const p of paths) {
-    try { return { path: p, raw: await tcFetch(p) }; }
-    catch (e) { last = e; if (e.message === "NO_KEY" || (e.status && e.status !== 404 && e.status !== 400)) throw e; }
-  }
-  throw last;
+const C2F = c => Math.round(c / 10 * 9 / 5 + 32);          // API gives tenths of degrees C
+const valid = (v, bad) => v !== null && v !== undefined && v !== "" && Number(v) !== bad;
+
+async function inventory(key, path) {
+  const hit = cacheGet(key, 24 * 3600000);
+  if (hit) return hit;
+  const raw = await tcFetch(withBounds(path));
+  cacheSet(key, raw);
+  return raw;
 }
 
-// Leaf values of a record, keyed by lower-case leaf name (first one wins).
-function leaves(rec) {
-  const o = {};
-  (function walk(v, k) {
-    if (v && typeof v === "object") { for (const kk in v) walk(v[kk], kk.toLowerCase()); return; }
-    if (v !== null && v !== "" && v !== undefined && !(k in o)) o[k] = v;
-  })(rec, "");
-  return o;
-}
-const first = (o, re) => { const k = Object.keys(o).find(k => re.test(k)); return k === undefined ? undefined : o[k]; };
-const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
-
-function coords(o) {
-  const lat = num(first(o, /^lat/)), lon = num(first(o, /^(lon|lng)/));
-  return lat && lon && lat > 30 && lat < 50 && lon < -100 && lon > -130 ? { lat, lon } : null;
-}
-const idOf = (o, i) => String(first(o, /^(station|site|device|sign|dms|rwis)?[-_ ]?id$/) ?? first(o, /id$/) ?? i);
-
-// Temperature units are not stated in the guide. Use a unit hint if the field name carries one, else assume °F.
-function temp(o, re) {
-  const k = Object.keys(o).find(k => re.test(k)); if (k === undefined) return null;
-  let v = num(o[k]); if (v === null) return null;
-  if (/celsius|_c$|\(c\)/.test(k)) v = v * 9 / 5 + 32;
-  return Math.round(v);
-}
-
-export function normalizeRwis(invRaw, statRaw) {
-  const stat = {};
-  findRecords(statRaw).forEach((r, i) => {
-    const o = leaves(r);
-    stat[idOf(o, i)] = {
-      air: temp(o, /air.?temp/), surface: temp(o, /(surface|pavement|road).?temp/),
-      cond: String(first(o, /(surface|road|pavement).?(cond|status|state)/) ?? ""),
-      wind: num(first(o, /(avg|average)?.?wind.?(speed|spd)/)), vis: num(first(o, /visib/)), o
+// ---- RWIS ----
+export function normalizeRwis(inv, stat) {
+  const by = {};
+  ((stat && stat.WeatherStations) || []).forEach(w => {
+    const rw = w.RoadWeather || {}, sc = w.SurfaceCondition || {};
+    const temps = (sc["surface-temperatures"] || []).map(s => s["surface-temperature"]).filter(v => valid(v, 1001));
+    by[String(w["station-id"])] = {
+      air: valid(rw["air-temperature"], 1001) ? C2F(rw["air-temperature"]) : null,
+      surface: temps.length ? C2F(Math.min(...temps)) : null,                                   // coldest sensor
+      windMph: valid(rw["avg-wind-speed"], 65535) ? Math.round(rw["avg-wind-speed"] / 10 * 2.23694) : null,
+      gustMph: valid(rw["avg-wind-gust-speed"], 65535) ? Math.round(rw["avg-wind-gust-speed"] / 10 * 2.23694) : null,
+      visMi: valid(rw.visibility, 1000001) ? +(rw.visibility / 10 / 1609.344).toFixed(1) : null, // tenth-meters
+      precip: rw["precip-situation"] && rw["precip-situation"] !== "unknown" ? String(rw["precip-situation"]) : "",
+      friction: valid(sc["mobile-friction"], 101) ? sc["mobile-friction"] : null
     };
   });
   const out = [];
-  findRecords(invRaw).forEach((r, i) => {
-    const o = leaves(r), c = coords(o); if (!c) return;
-    const id = idOf(o, i), s = stat[id] || {};
-    const cold = (s.surface !== null && s.surface !== undefined ? s.surface : s.air);
+  ((inv && inv["ess-site-list"]) || []).forEach(s => {
+    const lat = parseFloat(s.latitude), lon = parseFloat(s.longitude);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    const st = by[String(s["station-id"])] || {};
+    const cold = st.surface ?? st.air ?? null;
     out.push({
-      id, ...c, name: String(first(o, /name|location|description/) ?? "Road weather station"),
-      air: s.air ?? null, surface: s.surface ?? null, cond: s.cond || "", wind: s.wind ?? null,
-      icy: cold !== null && cold !== undefined && cold <= 34,
-      kind: "rwis"
+      id: String(s["station-id"]), lat, lon, kind: "rwis",
+      name: s["station-name"] || "Road weather station", route: s["route-id"] || "",
+      air: st.air ?? null, surface: st.surface ?? null, windMph: st.windMph ?? null, gustMph: st.gustMph ?? null,
+      visMi: st.visMi ?? null, precip: st.precip || "", friction: st.friction ?? null,
+      icy: cold !== null && cold <= 34
     });
   });
   return out;
 }
+export async function loadRwis() {
+  const [inv, stat] = await Promise.all([inventory("inv:rwis2", "v2/Rwis/Inventory"), tcFetch(withBounds("v2/Rwis/Status"))]);
+  return { debug: { stations: (inv["ess-site-list"] || []).length, status: (stat.WeatherStations || []).length, sample: (stat.WeatherStations || [])[0] }, list: normalizeRwis(inv, stat) };
+}
 
-export function normalizeDms(invRaw, statRaw) {
-  const stat = {};
-  findRecords(statRaw).forEach((r, i) => {
-    const o = leaves(r);
-    const lines = Object.keys(o).filter(k => /(msg|message|line|text|phase)/.test(k) && !/time|id$|status|count|font|color|just|flash|page/.test(k))
-      .map(k => String(o[k]).trim()).filter(Boolean);
-    stat[idOf(o, i)] = [...new Set(lines)].join(" / ");
+// ---- Message signs ----
+export function normalizeDms(inv, stat) {
+  const msg = {};
+  ((stat && stat.dmsItems) || []).forEach(d => {
+    const m = d.dmsCurrentMessage || {};
+    const lines = ["phase1Line1", "phase1Line2", "phase1Line3", "phase2Line1", "phase2Line2", "phase2Line3"].map(k => (m[k] || "").trim()).filter(Boolean);
+    msg[String(d["device-id"])] = [...new Set(lines)].join(" / ");
   });
   const out = [];
-  findRecords(invRaw).forEach((r, i) => {
-    const o = leaves(r), c = coords(o); if (!c) return;
-    const id = idOf(o, i);
-    const msg = stat[id] || "";
-    out.push({ id, ...c, name: String(first(o, /name|location|description/) ?? "Message sign"), route: String(first(o, /route|highway/) ?? ""), msg, kind: "dms" });
+  ((inv && inv["dms-inventory-items"]) || []).forEach(d => {
+    const lat = parseFloat(d.latitude), lon = parseFloat(d.longitude);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    out.push({ id: String(d["device-id"]), lat, lon, kind: "dms", name: d["device-name"] || "Message sign", route: d["route-id"] || "", msg: msg[String(d["device-id"])] || "" });
   });
   return out;
 }
-
-async function inventory(key, paths) {
-  const hit = cacheGet(key, 24 * 3600000);
-  if (hit) return { raw: hit, path: "(cached)" };
-  const r = await tryPaths(paths);
-  cacheSet(key, r.raw);       // inventory changes about once a day
-  return r;
-}
-
-export async function loadRwis() {
-  const [inv, st] = await Promise.all([inventory("inv:rwis", PATHS.rwisInv), tryPaths(PATHS.rwisStat)]);
-  return { debug: { inv: inv.path, stat: st.path, sample: JSON.stringify(st.raw).slice(0, 1500) }, list: normalizeRwis(inv.raw, st.raw) };
-}
 export async function loadDms() {
-  const [inv, st] = await Promise.all([inventory("inv:dms", PATHS.dmsInv), tryPaths(PATHS.dmsStat)]);
-  return { debug: { inv: inv.path, stat: st.path, sample: JSON.stringify(st.raw).slice(0, 1500) }, list: normalizeDms(inv.raw, st.raw) };
+  const [inv, stat] = await Promise.all([inventory("inv:dms1", "Dms/Inventory"), tcFetch(withBounds("Dms/Status"))]);
+  return { debug: { signs: (inv["dms-inventory-items"] || []).length, status: (stat.dmsItems || []).length, sample: (stat.dmsItems || [])[0] }, list: normalizeDms(inv, stat) };
 }
 
-// Plain-language read of a station for popups and the Passes list.
+// ---- Road condition reports: road state, weather, chain / traction rules ----
+export function normalizeReports(raw, meta) {
+  const m = (meta && meta["road-weather-items"]) || {};
+  const name = (list, idKey, descKey, id) => { const x = (list || []).find(e => String(e[idKey]) === String(id)); return x ? x[descKey] : ""; };
+  const out = [];
+  ((raw && raw["road-weather-reports"]) || []).forEach((r, i) => {
+    const loc = r.location || {}, st = loc["start-location"] || {};
+    const lat = parseFloat(st["start-lat"]), lon = parseFloat(st["start-long"]);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    const road = name(m["road-condition-list"], "road-cond-id", "road-cond-desc", (r["road-conditions"] || {})["road-cond-id"]);
+    const wx = name(m["weather-condition-list"], "weather-id", "weather-desc", (r["weather-conditions"] || {})["weather-id"]);
+    const drv = name(m["driving-restriction-list"], "restriction-id", "restriction-desc", (r["driving-restriction"] || {})["restriction-id"]);
+    const cv = name(m["commercial-vehicle-restriction-list"], "restriction-id", "restriction-desc", (r["commercial-vehicle-restriction"] || {})["restriction-id"]);
+    const rules = [drv, cv].filter(Boolean);
+    out.push({
+      id: String(r["station-id"] || i), lat, lon, kind: "rw",
+      name: loc["location-name"] || "Road report", route: loc["route-id"] || "",
+      road, wx, rules, comments: r.comments || "",
+      snowIn: typeof r["adjacent-snow-depth"] === "number" ? r["adjacent-snow-depth"] : null,
+      chains: rules.some(x => /chain|traction|tire/i.test(x))
+    });
+  });
+  return out;
+}
+export async function loadReports() {
+  const [raw, meta] = await Promise.all([tcFetch(withBounds("RW/Reports")), inventory("meta:rw", "RW/Metadata")]);
+  return { list: normalizeReports(raw, meta), debug: { reports: (raw["road-weather-reports"] || []).length } };
+}
+
 export function describeRwis(s) {
   const bits = [];
   if (s.surface !== null) bits.push(`road ${s.surface}°F`);
   if (s.air !== null) bits.push(`air ${s.air}°F`);
-  if (s.cond) bits.push(s.cond.toLowerCase());
-  if (s.wind !== null) bits.push(`wind ${Math.round(s.wind)}`);
+  if (s.precip) bits.push(s.precip.toLowerCase());
+  if (s.windMph !== null) bits.push(`wind ${s.windMph} mph`);
+  if (s.visMi !== null && s.visMi < 3) bits.push(`visibility ${s.visMi} mi`);
   return bits.join(" · ") || "No readings";
+}
+export function describeReport(r) {
+  return [r.road, r.wx, ...r.rules, r.snowIn ? `${r.snowIn} in snow` : ""].filter(Boolean).join(" · ") || "No details";
 }

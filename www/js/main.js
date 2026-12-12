@@ -10,7 +10,7 @@ import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
-import { loadRwis, loadDms, describeRwis } from "./roadwx.js";
+import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
 const $ = id => document.getElementById(id);
 const sheet = $("sheet"), turnEl = $("turn");
@@ -96,6 +96,11 @@ async function refreshDms() {
   } catch (e) { $("debugDms").textContent = String(e.message || e); return e.message === "NO_KEY" ? true : false; }
 }
 
+async function refreshReports() {
+  try { const { list } = await loadReports(); state.reports = list; renderAlerts(); return true; }
+  catch (e) { return e.message === "NO_KEY"; }
+}
+
 function nearest(list, pos, maxM) {
   let best = null, bd = maxM;
   list.forEach(x => { const d = haversine(pos, [x.lon, x.lat]); if (d < bd) { bd = d; best = x; } });
@@ -107,7 +112,9 @@ function passCards() {
   return PASSES.map((p, i) => {
     const st = nearest(state.rwis, p.lngLat, 15000), sg = nearest(state.dms.filter(d => d.msg), p.lngLat, 15000), cam = nearest(state.cameras, p.lngLat, 8000);
     const inc = state.incidents.filter(x => haversine(p.lngLat, [x.lon, x.lat]) < 15000);
+    const rep = nearest(state.reports, p.lngLat, 25000);
     let chips = "";
+    if (rep) chips += `<span class="chip-warn ${rep.chains ? "chip-bad" : "chip-ok"}">${icon(rep.chains ? "alert" : "wx", "sm")}${esc(describeReport(rep))}</span>`;
     if (st) chips += `<span class="chip-warn ${st.icy ? "" : "chip-ok"}">${icon("temp", "sm")}${esc(describeRwis(st))}</span>`;
     if (inc.length) chips += `<span class="chip-warn chip-bad">${icon("alert", "sm")}${inc.length} incident${inc.length > 1 ? "s" : ""}</span>`;
     return `<div class="pass"><div class="t">${esc(p.name)}</div>${sg ? `<div class="s">Sign: ${esc(sg.msg)}</div>` : ""}<div class="rowline">${chips || `<span class="dim small">No station data nearby yet</span>`}</div>
@@ -135,6 +142,8 @@ function renderAlerts() {
   h += `<div class="section">Weather alerts</div>`;
   h += state.nws.length ? state.nws.map(a => alertRow("wx", /severe|extreme/i.test(a.severity) ? "bad" : "warn", a.headline, (a.area || "").slice(0, 140))).join("") : `<div class="empty">No active weather alerts.</div>`;
   h += `<div class="section">Mountain passes</div>` + passCards();
+  const reps = state.reports.filter(r => r.chains || r.road || r.rules.length).sort((a, b) => b.chains - a.chains).slice(0, 12);
+  if (reps.length) h += `<div class="section">Road conditions</div>` + reps.map(r => alertRow(r.chains ? "alert" : "wx", r.chains ? "bad" : "warn", r.name + (r.route ? ` (${r.route})` : ""), describeReport(r), undefined)).join("");
   h += `<div class="section">Road incidents</div>`;
   const shown = state.incidents.map((x, i) => [x, i]).filter(([x]) => !hidden.has(x.kind));
   h += shown.length ? shown.map(([x, i]) => alertRow(KIND_ICON[x.kind], /crash|closure/.test(x.kind) ? "bad" : "warn", x.title, x.detail, i)).join("") : `<div class="empty">No incidents in the selected types, or TripCheck isn't connected yet.</div>`;
@@ -201,15 +210,17 @@ async function getRoute() {
     const hits = incidentsNearRoute(state.route, state.incidents);
     const signs = incidentsNearRoute(state.route, state.dms.filter(d => d.msg), 400);
     const icy = incidentsNearRoute(state.route, state.rwis.filter(r => r.icy), 3000);
+    const rules = incidentsNearRoute(state.route, state.reports.filter(r => r.chains), 4000);
     const crash = hits.filter(x => x.kind === "crash" || x.kind === "closure").length;
     const via = (state.route.legs[0].steps.find(s => s.name && s.distance > 20000) || {}).name;
     sheet.innerHTML = `<div class="handle"></div>
       <div class="eta"><b>${fmtTime(state.route.duration)}</b><span>(${miles(state.route.distance).toFixed(0)} mi)</span></div>
       <div class="sub">Fastest route${via ? " via " + esc(via) : ""}${from === BEND ? " · starting from Bend" : ""}</div>
       <div class="rowline">${hits.length ? `<span class="chip-warn ${crash ? "chip-bad" : ""}">${icon("cone", "sm")}${hits.length} incident${hits.length > 1 ? "s" : ""}${crash ? ` (${crash} crash/closure)` : ""}</span>` : ""}
+      ${rules.length ? `<span class="chip-warn chip-bad">${icon("alert", "sm")}${esc(describeReport(rules[0]).slice(0, 70))}</span>` : ""}
       ${icy.length ? `<span class="chip-warn">${icon("temp", "sm")}Freezing at ${icy.length} station${icy.length > 1 ? "s" : ""}</span>` : ""}
       ${signs.length ? `<span class="chip-warn">${icon("sign", "sm")}${esc(signs[0].msg.slice(0, 60))}</span>` : ""}
-      ${!hits.length && !icy.length ? `<span class="chip-warn chip-ok">Clear on current data</span>` : ""}</div>
+      ${!hits.length && !icy.length && !rules.length ? `<span class="chip-warn chip-ok">Clear on current data</span>` : ""}</div>
       <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="clear">Clear</button></div>`;
     $("startNav").onclick = startNav;
     $("clear").onclick = clearAll;
@@ -320,12 +331,12 @@ async function boot() {
   const incPoll = poll(refreshIncidents, POLL.incidents);
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
-  const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms);
+  const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
   applyFilter(); loadHereWeather();
 
   $("save").onclick = () => {
     store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim());
-    show("map"); incPoll.now(); rwPoll.now(); dmPoll.now(); refreshCameras(true);
+    show("map"); incPoll.now(); rwPoll.now(); dmPoll.now(); rpPoll.now(); refreshCameras(true);
   };
 
   const native = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();

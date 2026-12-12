@@ -50,18 +50,34 @@ test("classify sorts incident text into categories", () => {
   assert.equal(classify("something else"), "incident");
 });
 
-import { normalizeRwis, normalizeDms, describeRwis } from "../www/js/roadwx.js";
-test("RWIS inventory and status merge by station id", () => {
-  const inv = { RwisInventory: [{ "station-id": "7", "station-name": "Santiam Pass", latitude: 44.42, longitude: -121.86 }] };
-  const stat = { RwisStatus: [{ "station-id": "7", "air-temperature": 28, "surface-temperature": 31, "surface-condition": "Ice Warning", "wind-speed": 14 }] };
+import { normalizeRwis, normalizeDms, normalizeReports, describeRwis } from "../www/js/roadwx.js";
+import { normalizeIncidentsV1 } from "../www/js/tripcheck.js";
+
+test("incidents parse the documented response shape", () => {
+  const raw = { incidents: [{ "incident-id": "I1", "event-type-id": "VH", headline: "Crash on US 20", comments: "Right lane blocked",
+    location: { "location-name": "US 20 near Sisters", "route-id": "US20", "start-location": { "start-lat": 44.29, "start-long": -121.55 } } }] };
+  const [x] = normalizeIncidentsV1(raw, { VH: "Vehicle crash" });
+  assert.equal(x.kind, "crash"); assert.equal(x.lat, 44.29); assert.match(x.detail, /Sisters/);
+});
+test("RWIS v2 converts tenths of degrees C and skips error values", () => {
+  const inv = { "ess-site-list": [{ "station-id": 7, "station-name": "Santiam Pass", latitude: 44.42, longitude: -121.86, "route-id": "US20" }] };
+  const stat = { WeatherStations: [{ "station-id": "7", RoadWeather: { "air-temperature": -30, "avg-wind-speed": 100, visibility: 1000001 },
+    SurfaceCondition: { "surface-temperatures": [{ "sensor-id": 1, "surface-temperature": -5 }, { "sensor-id": 2, "surface-temperature": 1001 }] } }] };
   const [s] = normalizeRwis(inv, stat);
-  assert.equal(s.name, "Santiam Pass");
-  assert.equal(s.surface, 31); assert.equal(s.icy, true);
+  assert.equal(s.air, 27); assert.equal(s.surface, 31); assert.equal(s.icy, true);
+  assert.equal(s.windMph, 22); assert.equal(s.visMi, null);
   assert.match(describeRwis(s), /road 31°F/);
 });
-test("DMS message text is joined from status lines", () => {
-  const inv = [{ "device-id": "3", "device-name": "US20 MP 80", latitude: 44.3, longitude: -121.6 }];
-  const stat = [{ "device-id": "3", "message-line1": "CHAINS REQUIRED", "message-line2": "SANTIAM PASS" }];
-  const [d] = normalizeDms(inv, stat);
-  assert.equal(d.msg, "CHAINS REQUIRED / SANTIAM PASS");
+test("DMS joins message lines", () => {
+  const inv = { "dms-inventory-items": [{ "device-id": 3, "device-name": "US20 MP 80", latitude: 44.3, longitude: -121.6 }] };
+  const stat = { dmsItems: [{ "device-id": 3, dmsCurrentMessage: { phase1Line1: "CHAINS REQUIRED", phase1Line2: "SANTIAM PASS", phase2Line1: "" } }] };
+  assert.equal(normalizeDms(inv, stat)[0].msg, "CHAINS REQUIRED / SANTIAM PASS");
+});
+test("road reports resolve ids through metadata and flag chain rules", () => {
+  const meta = { "road-weather-items": { "road-condition-list": [{ "road-cond-id": 4, "road-cond-desc": "Packed snow" }],
+    "driving-restriction-list": [{ "restriction-id": "T2", "restriction-desc": "Carry chains or traction tires" }] } };
+  const raw = { "road-weather-reports": [{ "station-id": 9, location: { "location-name": "Santiam Pass", "start-location": { "start-lat": 44.42, "start-long": -121.86 } },
+    "road-conditions": { "road-cond-id": 4 }, "driving-restriction": { "restriction-id": "T2" } }] };
+  const [r] = normalizeReports(raw, meta);
+  assert.equal(r.road, "Packed snow"); assert.equal(r.chains, true);
 });

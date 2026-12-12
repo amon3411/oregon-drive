@@ -9,6 +9,7 @@ export const state = {
   incidents: [],   // { id, lat, lon, title, detail, kind }
   cameras: [],     // { id, name, route, milepoint, url, lat, lon }
   rwis: [],        // road weather stations
+  reports: [],     // road condition and chain reports
   dms: [],         // message signs
   nws: [],         // { id, headline, severity, area }
   dest: null,      // { lngLat, name }
