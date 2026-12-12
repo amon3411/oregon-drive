@@ -111,6 +111,7 @@ export function describeRwis(s) {
   if (s.visMi !== null && s.visMi < 3) bits.push(`visibility ${s.visMi} mi`);
   return bits.join(" · ") || "No readings";
 }
+const clean = t => String(t || "").replace(/<[^>]*>?/g, " ").replace(/\s+/g, " ").trim();   // some ODOT texts carry stray "<...>" markup
 export function describeReport(r) {
-  return [r.road, r.wx, ...r.rules, r.snowIn ? `${r.snowIn} in snow` : ""].filter(Boolean).join(" · ") || "No details";
+  return [r.road, r.wx, ...r.rules, r.snowIn ? `${r.snowIn} in snow` : ""].map(clean).filter(Boolean).join(" · ") || "No details";
 }

@@ -55,8 +55,8 @@ button{font:inherit;color:inherit}
 #sheet .eta b{font-size:26px;font-weight:500;color:var(--green)}
 #sheet .eta span{font-size:16px;color:var(--dim)}
 #sheet .sub{margin-top:4px;font-size:14px;color:var(--dim)}
-.chip-warn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;margin-top:10px;border-radius:14px;background:var(--warn-bg);color:var(--warn);font-size:13px}
-.chip-warn .ic{width:16px;height:16px}
+.chip-warn{display:inline-flex;align-items:flex-start;gap:6px;min-height:28px;max-width:100%;padding:5px 10px;margin-top:10px;border-radius:14px;line-height:1.35;overflow-wrap:anywhere;background:var(--warn-bg);color:var(--warn);font-size:13px}
+.chip-warn .ic{width:16px;height:16px;flex:none;margin-top:2px}
 .actions{display:flex;gap:10px;margin-top:16px}
 .btn{flex:1;height:44px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--acc);font-weight:500;font-size:15px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .btn.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
@@ -231,3 +231,15 @@ body.driving #lyMe{display:none}
 .maplibregl-ctrl-bottom-right{right:auto;left:0}
 .maplibregl-ctrl-bottom-left{display:none}
 .hint a{color:var(--acc);text-decoration:underline}
+
+/* Map type tiles, speed badge states, status-bar scrim */
+.mtypes{display:flex;gap:12px}
+.mt{display:flex;flex-direction:column;align-items:center;gap:6px;background:none;border:0;color:var(--dim);font-size:13px;padding:0}
+.mt .th{width:64px;height:64px;border-radius:12px;border:2px solid transparent;display:block;box-shadow:0 0 0 1px var(--line)}
+.mt.on{color:var(--acc);font-weight:500}.mt.on .th{border-color:var(--acc)}
+.th-default{background:linear-gradient(135deg,#e8eaed 0 45%,#fff 45% 55%,#c5e8c5 55%)}
+.th-sat{background:linear-gradient(135deg,#2f4a2a,#5b6b3a 50%,#2a3b4d)}
+.th-ter{background:repeating-linear-gradient(135deg,#d9cfae 0 6px,#cbbf98 6px 8px),#d9cfae}
+body.nospeed #speed{display:none!important}
+#speed.held{transform:scale(1.12);transition:transform .8s ease-in;opacity:.85}
+body:has(.view.on)::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:60;pointer-events:none}

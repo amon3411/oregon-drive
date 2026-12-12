@@ -3,6 +3,7 @@ import { REGION, PAN_PAD, MAP_STYLE, MAP_STYLE_DARK, OSM_STYLE } from "./config.
 export let map;
 const EMPTY = { type: "FeatureCollection", features: [] };
 const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+let baseLayers = [];
 const last = {};   // last data sent per source, so unchanged refreshes cost nothing
 
 export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick, onPoiClick, onFoundClick }) {
@@ -29,6 +30,7 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
     });
   });
 
+  baseLayers = map.getStyle().layers.map(l => ({ id: l.id, type: l.type }));   // the style's own layers, before ours
   map.addSource("nws", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "nws-fill", type: "fill", source: "nws", paint: { "fill-color": "#e37400", "fill-opacity": 0.16 } });
   map.addLayer({ id: "nws-line", type: "line", source: "nws", paint: { "line-color": "#e37400", "line-width": 1.5 } });
@@ -78,10 +80,20 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.on("click", "rwis", ev => onStationClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "dms", ev => onStationClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "routealt-hit", ev => onRouteClick(+ev.features[0].properties.i));
-  map.on("click", ev => {
-    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam", "rwis", "dms", "poi", "found", "routealt-hit"] }).length) return;
-    onMapClick([ev.lngLat.lng, ev.lngLat.lat]);
-  });
+  // A pin is dropped only by pressing and holding (about 0.6 s) without moving, never by a plain tap.
+  let hold = null;
+  const cancel = () => { clearTimeout(hold); hold = null; };
+  const begin = ev => {
+    cancel(); const at = ev.point, lngLat = ev.lngLat;
+    if (map.queryRenderedFeatures(at, { layers: ["inc", "cam", "rwis", "dms", "poi", "found", "routealt-hit"] }).length) return;
+    hold = setTimeout(() => { hold = null; try { navigator.vibrate && navigator.vibrate(35); } catch (e) { /* ignore */ } onMapClick([lngLat.lng, lngLat.lat]); }, 600);
+    map._holdFrom = at;
+  };
+  const moved = ev => { if (hold && map._holdFrom && Math.hypot(ev.point.x - map._holdFrom.x, ev.point.y - map._holdFrom.y) > 10) cancel(); };
+  map.on("mousedown", begin); map.on("touchstart", ev => { if (ev.points && ev.points.length > 1) cancel(); else begin(ev); });
+  map.on("mousemove", moved); map.on("touchmove", moved);
+  ["mouseup", "touchend", "touchcancel", "dragstart", "zoomstart", "rotatestart"].forEach(t => map.on(t, cancel));
+  setMapType(localStorage.getItem("maptype") || "default");
   return map;
 }
 
@@ -101,3 +113,28 @@ export const camerasGeoJson = incidentsGeoJson;
 
 // Show only these incident kinds on the map.
 export const filterIncidents = kinds => { if (map && map.getLayer("inc")) map.setFilter("inc", ["in", ["get", "kind"], ["literal", kinds]]); };
+
+// ---- Map type, like Google's Map type: Default (vector), Satellite (USGS imagery with roads and labels), Terrain (USGS topo). Free US-government tiles.
+export const MAP_TYPES = {
+  default:   { label: "Default" },
+  satellite: { label: "Satellite", tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", attr: "Imagery: USGS National Map", maxzoom: 16 },
+  terrain:   { label: "Terrain",   tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", attr: "Topo: USGS National Map", maxzoom: 16 }
+};
+export function setMapType(type) {
+  if (!map || !MAP_TYPES[type]) return;
+  localStorage.setItem("maptype", type);
+  const t = MAP_TYPES[type];
+  if (map.getLayer("basemap-raster")) map.removeLayer("basemap-raster");
+  if (map.getSource("basemap")) map.removeSource("basemap");
+  if (type !== "default") {
+    map.addSource("basemap", { type: "raster", tiles: [t.tiles], tileSize: 256, maxzoom: t.maxzoom, attribution: t.attr });
+    const firstOther = baseLayers.length > 1 ? baseLayers[1].id : "nws-fill";
+    map.addLayer({ id: "basemap-raster", type: "raster", source: "basemap" }, firstOther);
+  }
+  for (const l of baseLayers) {
+    // Satellite keeps roads and labels on top of the photo; Terrain uses the topo map alone; Default shows everything.
+    const hide = type === "terrain" ? l.type !== "background" ? true : false
+      : type === "satellite" ? ["fill", "fill-extrusion", "background", "hillshade", "raster"].includes(l.type) : false;
+    if (map.getLayer(l.id)) map.setLayoutProperty(l.id, "visibility", hide ? "none" : "visible");
+  }
+}

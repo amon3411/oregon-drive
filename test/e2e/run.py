@@ -59,7 +59,7 @@ class Net:
         return r.abort()
     def count(self, s): return sum(1 for h in self.hits if s in h)
 
-EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass|api\.eia\.gov)")
+EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass|api\.eia\.gov|nationalmap\.gov)")
 
 class App:
     def __init__(self, pw, net, at=A, dark=False):
@@ -198,10 +198,45 @@ def gas_prices(pw):
     ok("Far Gas" in a.page.locator(".prow").first.inner_text(), "cheapest-first should put the logged $3.49 station first")
     a.shot("gas-prices"); ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def long_press_pin(pw):
+    net = Net(); a = App(pw, net)
+    a.page.mouse.click(200, 400); a.page.wait_for_timeout(300)
+    ok(not a.visible("#goRoute"), "a plain tap must not drop a pin")
+    a.page.mouse.move(200, 400); a.page.mouse.down(); a.page.wait_for_timeout(900); a.page.mouse.up(); a.page.wait_for_timeout(300)
+    ok(a.visible("#goRoute") and "Dropped pin" in a.text("#sheet"), "holding should drop a pin")
+    a.close()
+
+def map_types(pw):
+    net = Net(); a = App(pw, net)
+    a.page.click("#lyPoi"); a.page.wait_for_timeout(200)
+    ok(a.visible("#mapTypes"), "map type tiles missing")
+    a.page.click('#mapTypes [data-t="satellite"]'); a.page.wait_for_timeout(800)
+    ok(a.page.evaluate("localStorage.getItem('maptype')") == "satellite", "satellite not remembered")
+    ok(net.count("nationalmap.gov") > 0, "satellite should request USGS imagery tiles")
+    a.shot("satellite")
+    a.page.click('#mapTypes [data-t="terrain"]'); a.page.wait_for_timeout(500)
+    ok(any("USGSTopo" in h for h in net.hits), "terrain should request USGS topo tiles")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
+def speed_badge(pw):
+    net = Net(); a = App(pw, net, at=lerp(0.3)); a.route_to_sisters()
+    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(800)
+    ok(a.visible("#speed"), "speed badge should show while navigating")
+    b = a.page.locator("#speed").bounding_box()
+    a.page.mouse.move(b["x"] + 30, b["y"] + 30); a.page.mouse.down(); a.page.mouse.move(250, 300, steps=8); a.page.mouse.up(); a.page.wait_for_timeout(200)
+    b2 = a.page.locator("#speed").bounding_box()
+    ok(abs(b2["x"] - b["x"]) > 50 or abs(b2["y"] - b["y"]) > 50, f"speed badge did not move: {b} -> {b2}")
+    a.shot("speed-moved")
+    a.page.mouse.move(b2["x"] + 30, b2["y"] + 30); a.page.mouse.down(); a.page.wait_for_timeout(1100); a.page.mouse.up(); a.page.wait_for_timeout(200)
+    ok(not a.visible("#speed"), "holding the badge should close it")
+    a.page.click("#dbExit"); a.page.click("#lyPoi"); a.page.click("#lySpeed"); a.page.wait_for_timeout(200)
+    ok(a.page.evaluate("!document.body.classList.contains('nospeed')"), "Speed chip should bring it back")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

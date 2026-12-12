@@ -62,12 +62,19 @@
 
 <div id="poiPanel" role="dialog" aria-label="Map layers">
   <div class="phd"><b>Map details</b><button id="poiClose" class="link" aria-label="Close">Done</button></div>
-  <div class="lgrp">Road info</div>
+  <div class="lgrp">Map type</div>
+  <div id="mapTypes" class="mtypes">
+    <button data-t="default" class="mt on"><i class="th th-default"></i>Default</button>
+    <button data-t="satellite" class="mt"><i class="th th-sat"></i>Satellite</button>
+    <button data-t="terrain" class="mt"><i class="th th-ter"></i>Terrain</button>
+  </div>
+  <div class="lgrp">Map details</div>
   <div class="lchips">
     <button id="lyInc" class="lchip on"><svg class="ic"><use href="#i-cone"/></svg>Incidents</button>
     <button id="lyWx" class="lchip on"><svg class="ic"><use href="#i-wx"/></svg>Weather alerts</button>
     <button id="lyCam" class="lchip on"><svg class="ic"><use href="#i-cam"/></svg>Road cameras</button>
     <button id="lyRw" class="lchip on"><svg class="ic"><use href="#i-temp"/></svg>Stations and signs</button>
+    <button id="lySpeed" class="lchip on"><svg class="ic"><use href="#i-nav"/></svg>Speed</button>
   </div>
   <div class="lgrp">Cameras and places</div>
   <div id="poiChips" class="lchips"></div>

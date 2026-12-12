@@ -190,3 +190,9 @@ test("Overpass overload replies are recognised as failures, real empties are not
   assert.equal(overpassFailed({ elements: [] }), false);
   assert.equal(overpassFailed({ elements: [{ id: 1 }], remark: "runtime error: out of memory" }), false);   // partial results still usable
 });
+
+import { describeReport } from "../www/js/roadwx.js";
+test("report text drops stray markup", () => {
+  const t = describeReport({ road: "Packed snow", wx: "Snow", rules: ["Chains Required. Vehicles towing must use chains. <No Snow Zone>"], snowIn: 0 });
+  assert.ok(!/[<>]/.test(t), t);
+});

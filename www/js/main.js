@@ -9,7 +9,7 @@ import { searchPlaces, categoryTag } from "./search.js";
 import { loadEia, getPrices, setPrice, ageText, isStale } from "./gas.js";
 import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
-import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
+import { createMap, map, setMapType, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
 import { speedLimitAt } from "./speedlimit.js";
 import { loadPois, poiGeoJson, POI_KINDS, CATEGORIES, searchNearby } from "./poi.js";
@@ -50,6 +50,36 @@ function arrowDeg(m) {
   return { "uturn": 180, "sharp right": 135, "right": 90, "slight right": 45, "straight": 0, "slight left": -45, "left": -90, "sharp left": -135 }[mod] || 0;
 }
 let follow = true;
+function speedUi() {
+  const el = $("speed"), chip = $("lySpeed");
+  const on = () => store.get("speed_on") !== "off";
+  const apply = () => { document.body.classList.toggle("nospeed", !on()); chip.classList.toggle("on", on()); };
+  apply();
+  chip.onclick = () => { store.set("speed_on", on() ? "off" : "on"); apply(); };
+  const place = (l, t) => { const W = innerWidth - el.offsetWidth, H = innerHeight - el.offsetHeight;
+    el.style.left = Math.max(0, Math.min(W, l)) + "px"; el.style.top = Math.max(0, Math.min(H, t)) + "px"; el.style.bottom = "auto"; };
+  try { const p = JSON.parse(store.get("speed_pos")); if (p) place(p.x * innerWidth, p.y * innerHeight); } catch (e) { /* default spot */ }
+  let drag = null, timer = null, dx = 0, dy = 0, moved = false;
+  el.style.touchAction = "none";
+  el.addEventListener("pointerdown", e => {
+    el.setPointerCapture(e.pointerId); const r = el.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY }; dx = e.clientX - r.left; dy = e.clientY - r.top; moved = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!moved) { try { navigator.vibrate && navigator.vibrate(40); } catch (_) { /* ignore */ } store.set("speed_on", "off"); apply(); drag = null; } }, 800);
+    el.classList.add("held");
+  });
+  el.addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (!moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8) { moved = true; clearTimeout(timer); }
+    if (moved) place(e.clientX - dx, e.clientY - dy);
+  });
+  const end = () => {
+    clearTimeout(timer); el.classList.remove("held");
+    if (drag && moved) { const r = el.getBoundingClientRect(); store.set("speed_pos", JSON.stringify({ x: r.left / innerWidth, y: r.top / innerHeight })); }
+    drag = null;
+  };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
 // Recent searches (shown when the search box is tapped, like Google Maps).
 const recents = () => { try { return JSON.parse(store.get("recent")) || []; } catch (e) { return []; } };
 function addRecent(lngLat, name) {
@@ -585,6 +615,12 @@ async function boot() {
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
   poll(refreshPois, 24 * 3600 * 1000);
   renderPoiPanel();
+  // Map type tiles (Default / Satellite / Terrain)
+  const mtSel = t => document.querySelectorAll("#mapTypes .mt").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  mtSel(store.get("maptype_ui") || localStorage.getItem("maptype") || "default");
+  document.querySelectorAll("#mapTypes .mt").forEach(b => b.onclick = () => { setMapType(b.dataset.t); mtSel(b.dataset.t); });
+  // Speed badge: drag it anywhere, hold it to close it (bring it back with Speed in Map details).
+  speedUi();
   const layersOpen = on => { $("poiPanel").style.display = on ? "block" : "none"; $("lyPoi").classList.toggle("on", on); };
   $("lyPoi").onclick = () => layersOpen($("poiPanel").style.display !== "block");
   $("poiClose").onclick = () => layersOpen(false);
@@ -617,8 +653,12 @@ async function boot() {
   showApiInfo();
   $("pickApi").onclick = () => $("apiFile").click();
   $("pasteKey").onclick = async () => {
-    try { const t = (await navigator.clipboard.readText()).trim(); if (!t) throw new Error("empty"); $("key").value = t; $("key").type = "text"; }
-    catch (e) { $("key").focus(); alert("Couldn't read the clipboard. Long-press the key box and choose Paste."); }
+    try {
+      const C = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Clipboard;     // the Android WebView blocks navigator.clipboard
+      const t = String(C ? ((await C.read()).value || "") : await navigator.clipboard.readText()).trim();
+      if (!t) throw new Error("empty");
+      $("key").value = t; $("key").type = "text";
+    } catch (e) { $("key").focus(); alert("The clipboard is empty or can't be read. Copy the key first, or long-press the key box and choose Paste."); }
   };
   $("apiFile").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
