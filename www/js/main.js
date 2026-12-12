@@ -1,12 +1,14 @@
 import { QUICK, POLL, CACHE_TTL, REGION } from "./config.js";
 import { store, state } from "./store.js";
 import { esc, inRegion, haversine, fmtDist, fmtTime, miles } from "./util.js";
-import { loadIncidents, loadCameras } from "./tripcheck.js";
+import { loadIncidents, loadCameras, KINDS } from "./tripcheck.js";
+import { forecastAt } from "./weather.js";
+import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
 import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
-import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson } from "./map.js";
+import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
 
 const $ = id => document.getElementById(id);
@@ -14,6 +16,9 @@ const sheet = $("sheet"), turnEl = $("turn");
 const BEND = [-121.3153, 44.0582];
 const icon = (name, cls = "") => `<svg class="ic ${cls}"><use href="#i-${name}"/></svg>`;
 let userMarker, spoken = {}, updatedAt = null;
+const KIND_ICON = { crash: "alert", closure: "block", police: "alert", weather: "wx", work: "cone", incident: "cone" };
+const hidden = new Set(JSON.parse(store.get("hidden_kinds") || "[]"));
+const applyFilter = () => filterIncidents(Object.keys(KINDS).filter(k => !hidden.has(k)));
 
 /* ---------- small UI helpers ---------- */
 function banner(msg) { $("bannerTxt").textContent = msg || ""; $("banner").style.display = msg ? "flex" : "none"; }
@@ -31,6 +36,7 @@ async function refreshIncidents() {
     $("debug").textContent = JSON.stringify(raw, null, 1).slice(0, 4000);
     state.incidents = incidents;
     cacheSet("incidents", incidents);
+    record(incidents);
     updatedAt = new Date();
     setData("inc", incidentsGeoJson(incidents));
     banner(total === 0 && JSON.stringify(raw).length > 500 ? "TripCheck answered, but the incident format wasn't recognized. See Settings, Debug." : "");
@@ -70,15 +76,38 @@ async function refreshCameras(force = false) {
 function alertRow(ico, kind, title, sub, i) {
   return `<div class="item" ${i === undefined ? "" : `data-i="${i}"`}><span class="ico ${kind}">${icon(ico)}</span><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
+function weatherCard(w) {
+  const next = w.next.map(x => `<div class="hr"><div>${esc(x.t)}</div><b>${x.temp}°</b></div>`).join("");
+  return `<div class="wxcard"><div class="wxmain"><span class="big">${w.temp}°${esc(w.unit)}</span><div><div>${esc(w.short)}</div><div class="dim small">${w.rain}% rain · wind ${esc(w.wind)}${w.place ? " · " + esc(w.place) : ""}</div></div></div>
+    <div class="hours">${next}</div>${w.icy ? `<div class="chip-warn">${icon("wx")}Cold and wet: watch for ice</div>` : ""}</div>`;
+}
+let hereWx = null;
+async function loadHereWeather() {
+  try { hereWx = await forecastAt(state.userPos && inRegion(...state.userPos) ? state.userPos : BEND); renderAlerts(); } catch (e) { /* offline: card stays hidden */ }
+}
 function renderAlerts() {
   const el = $("alertList");
-  let h = `<div class="section">Weather</div>`;
+  const counts = {}; state.incidents.forEach(x => counts[x.kind] = (counts[x.kind] || 0) + 1);
+  let h = `<div id="kinds">${Object.entries(KINDS).map(([k, n]) => `<button data-k="${k}" class="${hidden.has(k) ? "" : "on"}">${esc(n)}${counts[k] ? " " + counts[k] : ""}</button>`).join("")}</div>`;
+  if (hereWx) h += `<div class="section">Weather ${state.userPos ? "here" : "in Bend"}</div>` + weatherCard(hereWx);
+  h += `<div class="section">Weather alerts</div>`;
   h += state.nws.length ? state.nws.map(a => alertRow("wx", /severe|extreme/i.test(a.severity) ? "bad" : "warn", a.headline, (a.area || "").slice(0, 140))).join("") : `<div class="empty">No active weather alerts.</div>`;
   h += `<div class="section">Road incidents</div>`;
-  h += state.incidents.length ? state.incidents.map((x, i) => alertRow(x.kind === "closure" ? "block" : "cone", x.kind === "closure" ? "bad" : "warn", x.title, x.detail, i)).join("") : `<div class="empty">No incidents reported, or TripCheck isn't connected yet.</div>`;
+  const shown = state.incidents.map((x, i) => [x, i]).filter(([x]) => !hidden.has(x.kind));
+  h += shown.length ? shown.map(([x, i]) => alertRow(KIND_ICON[x.kind], /crash|closure/.test(x.kind) ? "bad" : "warn", x.title, x.detail, i)).join("") : `<div class="empty">No incidents in the selected types, or TripCheck isn't connected yet.</div>`;
+  const hs = hotspots();
+  if (hs.length) {
+    h += `<div class="section">Recurring trouble spots</div><div class="dim small" style="margin-bottom:4px">Places with incidents on several different days, from this phone's history.</div>`;
+    h += hs.map((x, i) => alertRow(KIND_ICON[x.kind], "warn", `${x.title}`, `Seen on ${x.days} days · mostly ${KINDS[x.kind].toLowerCase()}`, undefined).replace("class=\"item\"", `class="item" data-h="${i}"`)).join("");
+  }
   el.innerHTML = h;
   el.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
     const x = state.incidents[+n.dataset.i]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 });
+  });
+  el.querySelectorAll("[data-h]").forEach(n => n.onclick = () => { const x = hs[+n.dataset.h]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 }); });
+  el.querySelectorAll("#kinds button").forEach(b => b.onclick = () => {
+    hidden.has(b.dataset.k) ? hidden.delete(b.dataset.k) : hidden.add(b.dataset.k);
+    store.set("hidden_kinds", JSON.stringify([...hidden])); applyFilter(); renderAlerts();
   });
   $("alertSub").textContent = `${REGION.name}${updatedAt ? " · updated " + updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""}`;
 }
@@ -93,6 +122,11 @@ function setDest(lngLat, name) {
     <div class="actions"><button class="btn primary" id="goRoute">${icon("nav")}Directions</button><button class="btn" id="clear">Clear</button></div>`;
   $("goRoute").onclick = getRoute;
   $("clear").onclick = clearAll;
+  forecastAt(lngLat).then(w => {
+    if (!state.dest || state.dest.lngLat !== lngLat) return;
+    const s = sheet.querySelector(".sub") || sheet.querySelector(".title");
+    s.insertAdjacentHTML("afterend", `<div class="sub wxline">${icon("wx", "sm")} ${w.temp}°${esc(w.unit)}, ${esc(w.short)}${w.icy ? " · watch for ice" : ""}</div>`);
+  }).catch(() => {});
   map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 11) });
 }
 
@@ -223,6 +257,7 @@ async function boot() {
   const incPoll = poll(refreshIncidents, POLL.incidents);
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
+  applyFilter(); loadHereWeather();
 
   $("save").onclick = () => {
     store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim());

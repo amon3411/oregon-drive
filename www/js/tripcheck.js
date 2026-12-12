@@ -19,6 +19,20 @@ export async function tcFetch(path) {
 
 // The exact JSON field names are not confirmed yet (see docs/TRIPCHECK.md), so this walks each record,
 // picks the first plausible lat/lon pair, and picks text fields by name. Tighten once real data is seen.
+// Sort an incident into a category from its text. Police has no live feed of its own: it only appears
+// when ODOT's own incident text mentions it.
+export const KINDS = {
+  crash: "Crashes", closure: "Closures", police: "Police", weather: "Chains and snow", work: "Road work", incident: "Other"
+};
+export function classify(text) {
+  if (/crash|collision|accident|disabled veh|stalled|overturn|rollover|spill/.test(text)) return "crash";
+  if (/clos(ed|ure)|blocked|detour/.test(text)) return "closure";
+  if (/police|law enforcement|state police|\bosp\b|sheriff|officer/.test(text)) return "police";
+  if (/chain|snow|ice|icy|slick|fog|flood|wind|traction|winter/.test(text)) return "weather";
+  if (/construction|maintenance|paving|work zone|lane (closure|restriction)|flagger|roadwork|road work/.test(text)) return "work";
+  return "incident";
+}
+
 export function normalizeIncidents(raw) {
   let list = Array.isArray(raw) ? raw : (raw && (raw.incidents || raw.Incidents || raw.data)) || [];
   if (!Array.isArray(list)) list = Object.values(raw || {}).find(Array.isArray) || [];
@@ -43,7 +57,7 @@ export function normalizeIncidents(raw) {
       lat: nums[latK], lon: nums[lonK],
       title: pick(/headline|event.?type|type.?name|incident.?type|location.?name/i) || "Incident",
       detail: pick(/comment|description|detail|impact|message/i) || pick(/route|highway|location/i),
-      kind: /clos/.test(all) ? "closure" : "incident"
+      kind: classify(all)
     });
   });
   return out;

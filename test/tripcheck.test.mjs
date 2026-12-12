@@ -39,3 +39,13 @@ test("reads ODOT camera inventory records", () => {
 test("camera list as a plain array", () => {
   assert.equal(normalizeCameras([{ "device-id": 1, latitude: "44.0", longitude: "-121.3", "cctv-url": "https://example.com/a.jpg" }]).length, 1);
 });
+
+import { classify } from "../www/js/tripcheck.js";
+test("classify sorts incident text into categories", () => {
+  assert.equal(classify("two vehicle crash blocking lane"), "crash");
+  assert.equal(classify("road closed due to snow"), "closure");
+  assert.equal(classify("oregon state police on scene"), "police");
+  assert.equal(classify("chains required"), "weather");
+  assert.equal(classify("paving operations"), "work");
+  assert.equal(classify("something else"), "incident");
+});

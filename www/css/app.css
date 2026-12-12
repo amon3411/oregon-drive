@@ -106,3 +106,15 @@ nav button.on .pill{background:var(--acc-weak);color:var(--acc)}
 .maplibregl-popup-tip{border-top-color:var(--surface)!important;border-bottom-color:var(--surface)!important}
 .maplibregl-popup-close-button{color:var(--dim);font-size:18px}
 .maplibregl-ctrl-top-left{display:none}
+
+/* filters, weather card, small icons */
+#kinds{display:flex;gap:8px;overflow-x:auto;margin:14px -16px 0;padding:2px 16px 6px;scrollbar-width:none}
+#kinds::-webkit-scrollbar{display:none}
+#kinds button{flex:none;height:32px;padding:0 14px;border-radius:16px;border:1px solid var(--line);background:none;color:var(--dim);font-size:13px}
+#kinds button.on{background:var(--acc-weak);border-color:transparent;color:var(--acc);font-weight:500}
+.wxcard{margin-top:8px;padding:14px 16px;border:1px solid var(--line);border-radius:16px}
+.wxmain{display:flex;gap:14px;align-items:center}
+.wxmain .big{font-size:36px;font-weight:400}
+.hours{display:flex;justify-content:space-between;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--dim);text-align:center}
+.hours b{display:block;color:var(--text);font-weight:500;font-size:15px}
+.ic.sm{width:16px;height:16px;vertical-align:-3px}

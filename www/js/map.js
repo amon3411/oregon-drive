@@ -46,7 +46,7 @@ export async function createMap({ onIncidentClick, onCameraClick, onMapClick }) 
   map.addSource("inc", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "inc", type: "circle", source: "inc", paint: {
     "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2.5,
-    "circle-color": ["case", ["==", ["get", "kind"], "closure"], "#d93025", "#e37400"] } });
+    "circle-color": ["match", ["get", "kind"], "closure", "#d93025", "crash", "#c5221f", "police", "#1a73e8", "weather", "#7b1fa2", "work", "#f9ab00", "#e37400"] } });
 
   map.addSource("dest", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "dest", type: "circle", source: "dest", paint: { "circle-radius": 9, "circle-color": "#d93025", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
@@ -68,3 +68,6 @@ export const incidentsGeoJson = list => ({
   features: list.map(x => ({ type: "Feature", properties: x, geometry: { type: "Point", coordinates: [x.lon, x.lat] } }))
 });
 export const camerasGeoJson = incidentsGeoJson;
+
+// Show only these incident kinds on the map.
+export const filterIncidents = kinds => { if (map && map.getLayer("inc")) map.setFilter("inc", ["in", ["get", "kind"], ["literal", kinds]]); };
