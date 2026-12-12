@@ -117,7 +117,7 @@ async function refreshPois() {
   catch (e) { $("poiNote").textContent = "Couldn't load places (" + (e.message || e) + "). Will retry."; return false; }
 }
 function renderPoiPanel() {
-  $("poiChips").innerHTML = Object.entries(POI_KINDS).map(([k, v]) => `<button data-k="${k}" class="${poiKinds.includes(k) ? "on" : ""}"><i style="background:${v.color}"></i>${v.label}</button>`).join("");
+  $("poiChips").innerHTML = Object.entries(POI_KINDS).map(([k, v]) => `<button data-k="${k}" class="lchip ${poiKinds.includes(k) ? "on" : ""}"><i style="background:${v.color}"></i>${v.label}</button>`).join("");
   $("poiChips").querySelectorAll("button").forEach(b => b.onclick = () => {
     const k = b.dataset.k; poiKinds = poiKinds.includes(k) ? poiKinds.filter(x => x !== k) : [...poiKinds, k];
     store.set("poi_kinds", JSON.stringify(poiKinds)); renderPoiPanel(); showPois();
@@ -585,7 +585,13 @@ async function boot() {
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
   poll(refreshPois, 24 * 3600 * 1000);
   renderPoiPanel();
-  $("lyPoi").onclick = e => { const on = $("poiPanel").style.display !== "block"; $("poiPanel").style.display = on ? "block" : "none"; e.currentTarget.classList.toggle("on", on); };
+  const layersOpen = on => { $("poiPanel").style.display = on ? "block" : "none"; $("lyPoi").classList.toggle("on", on); };
+  $("lyPoi").onclick = () => layersOpen($("poiPanel").style.display !== "block");
+  $("poiClose").onclick = () => layersOpen(false);
+  q.addEventListener("focus", () => layersOpen(false));
+  // Keep the location button just above the bottom sheet, like Google Maps.
+  if (window.ResizeObserver) new ResizeObserver(() => { const h = sheet.style.display === "none" ? 0 : sheet.offsetHeight; document.documentElement.style.setProperty("--sheetH", h + "px"); }).observe(sheet);
+  new MutationObserver(() => { const h = sheet.style.display === "none" ? 0 : sheet.offsetHeight; document.documentElement.style.setProperty("--sheetH", h + "px"); }).observe(sheet, { attributes: true, attributeFilter: ["style"] });
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
   await mapReady;

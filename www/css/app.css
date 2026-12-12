@@ -212,3 +212,21 @@ body.driving #areaBtn{display:none!important}
 .gp b{color:var(--green);font-size:15px;font-weight:500}.gp b.stale{color:var(--dim)}
 .link{border:0;background:none;color:var(--acc);font-size:13px;padding:2px 4px}
 .pin{width:80px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:0 8px;font-size:15px}.pin.bad{border-color:#c5221f}
+
+/* Google-style controls: one layers button (top right), location button above the sheet, layers in a "Map details" card */
+.fabs{top:calc(128px + env(safe-area-inset-top))}
+#lyMe{position:absolute;right:12px;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + var(--sheetH, 0px) + 16px);z-index:9;width:48px;height:48px}
+body.driving #lyMe{display:none}
+#poiPanel{right:12px;left:12px;width:auto;top:calc(176px + env(safe-area-inset-top));max-height:55vh;overflow:auto;padding:16px;border-radius:16px}
+#poiPanel .phd{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+#poiPanel .phd b{font-size:16px;margin:0}
+#poiPanel .lgrp{margin:14px 0 8px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim)}
+.lchips{display:flex;flex-wrap:wrap;gap:8px}
+.lchip{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--surface);color:var(--dim);font-size:14px}
+.lchip .ic{width:18px;height:18px}
+.lchip i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.lchip.on{background:var(--acc-weak);color:var(--acc);border-color:transparent}
+#poiChips button{padding:0 14px;min-height:40px;font-size:14px}
+#chips button{height:40px}
+.maplibregl-ctrl-bottom-right{right:auto;left:0}
+.maplibregl-ctrl-bottom-left{display:none}
