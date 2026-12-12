@@ -31,13 +31,16 @@ NOMI = [{"display_name": "Bend, Oregon", "lon": "-121.31", "lat": "44.06"}]
 
 class Net:
     """Records which outside services the app called, and lets a test change what they return."""
-    def __init__(self): self.hits = []; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]; self.photon = PHOTON
+    def __init__(self): self.hits = []; self.osrm_status = 200; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]; self.photon = PHOTON
     def handler(self, r):
         u = r.request.url; self.hits.append(u)
         if "odot.state" in u:
             if self.tc_status != 200: return r.fulfill(status=self.tc_status, body="{}")
             return r.fulfill(json=self.inc if "Incidents" in u and "Metadata" not in u else {})
-        if "osrm" in u: return r.fulfill(json={"routes": self.routes})
+        if "routing.openstreetmap.de" in u: self.hits.append("FALLBACK " + u); return r.fulfill(json={"routes": self.routes})
+        if "osrm" in u:
+            if self.osrm_status != 200: return r.fulfill(status=self.osrm_status, json={"message": "Forbidden"})
+            return r.fulfill(json={"routes": self.routes})
         if "eia.gov" in u:
             return r.fulfill(json={"response": {"data": [
                 {"period": "2026-12-07", "area-name": "U.S.", "value": "3.10"},
@@ -308,10 +311,17 @@ def you_tab_and_search_screen(pw):
     ok(a.visible("#goRoute"), "tapping a saved place should open it on the map")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def routing_fallback(pw):
+    net = Net(); net.osrm_status = 403; a = App(pw, net)
+    a.route_to_sisters()
+    ok(net.count("FALLBACK") >= 1, "a 403 from the main routing server should fall back to the second one")
+    ok(a.visible("#startNav"), "route should still be shown after falling back: " + a.text("#sheet"))
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

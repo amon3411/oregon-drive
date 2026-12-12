@@ -1,26 +1,37 @@
-import { OSRM_URL } from "./config.js";
+import { OSRM_URLS } from "./config.js";
 import { haversine } from "./util.js";
 import { fetchJson } from "./net.js";
 
-// Driving route from the public OSRM demo server. Swap for a self-hosted router before wider use.
+let preferred = 0;
+// Ask the routing servers in turn. A server that errors (403, timeout, bad reply) is skipped; the last good one is tried first.
+async function osrm(path, query, timeout) {
+  let err;
+  for (let n = 0; n < OSRM_URLS.length; n++) {
+    const k = (preferred + n) % OSRM_URLS.length;
+    try {
+      const j = await fetchJson(`${OSRM_URLS[k]}${path}${query}`, { timeout });
+      if (j && j.routes && j.routes.length) { preferred = k; return j; }
+      err = err || new Error(j && j.code === "NoRoute" ? "No route found" : "No route found");
+    } catch (e) { err = e; }
+  }
+  const status = err && err.status;
+  throw status ? new Error(`The routing service refused the request (HTTP ${status}). Try again in a minute.`) : err || new Error("No route found");
+}
+const pathOf = (pts) => pts.map(c => `${c[0]},${c[1]}`).join(";");
+
 export async function fetchRoute(from, to) {
-  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true&alternatives=false`;
-  const j = await fetchJson(url, { timeout: 20000 });
-  if (!j.routes || !j.routes.length) throw new Error("No route found");
+  const j = await osrm(pathOf([from, to]), "?overview=full&geometries=geojson&steps=true&alternatives=false", 20000);
   return j.routes[0];
 }
 
-// Up to 3 alternatives in one request. The public demo may return fewer.
 export const excludeParam = avoid => { const l = []; if (avoid && avoid.highways) l.push("motorway"); if (avoid && avoid.tolls) l.push("toll"); if (avoid && avoid.ferries) l.push("ferry"); return l.length ? `&exclude=${l.join(",")}` : ""; };
-// `avoid` = { highways, tolls }. If the server can't honour an exclusion, the plain route is returned with `.ignoredAvoid` set.
+// Up to 3 alternatives in one request. `avoid` = { highways, tolls, ferries }. If no server can honour an exclusion, the plain route is returned with `.ignoredAvoid` set.
 export async function fetchRoutes(from, to, stops = [], avoid = null) {
-  const pts = [from, ...stops, to].map(c => `${c[0]},${c[1]}`).join(";");
-  const base = `${OSRM_URL}${pts}?overview=full&geometries=geojson&steps=true&alternatives=${stops.length ? 0 : 3}`;
-  let j, ignored = false;
+  const path = pathOf([from, ...stops, to]), base = `?overview=full&geometries=geojson&steps=true&alternatives=${stops.length ? 0 : 3}`;
   const ex = excludeParam(avoid);
-  try { j = await fetchJson(base + ex, { timeout: 25000 }); if (ex && (!j.routes || !j.routes.length)) throw new Error("none"); }
-  catch (e) { if (!ex) throw e; ignored = true; j = await fetchJson(base, { timeout: 25000 }); }
-  if (!j.routes || !j.routes.length) throw new Error("No route found");
+  let j, ignored = false;
+  try { j = await osrm(path, base + ex, 25000); }
+  catch (e) { if (!ex) throw e; ignored = true; j = await osrm(path, base, 25000); }
   const out = j.routes.map(mergeLegs); out.ignoredAvoid = ignored; return out;
 }
 

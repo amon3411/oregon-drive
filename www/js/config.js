@@ -25,6 +25,8 @@ export const TC_BASE = "https://api.odot.state.or.us/tripcheck/";
 export const POLL = { incidents: 120000, nws: 600000 };
 export const CACHE_TTL = { incidents: 30 * 60000, cameras: 24 * 3600000 };
 export const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";   // public demo server, testing only
+// Tried in order; if one refuses or fails, the next is used (the last one that worked is tried first next time).
+export const OSRM_URLS = [OSRM_URL, "https://routing.openstreetmap.de/routed-car/route/v1/driving/"];
 export const PHOTON_URL = "https://photon.komoot.io/api/";            // free search-as-you-type (fair use)
 export const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 export const NWS_ALERTS_URL = "https://api.weather.gov/alerts/active?area=OR&status=actual";
