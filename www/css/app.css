@@ -355,3 +355,5 @@ body.searching #search{z-index:40}
 .drate small{display:block;color:var(--dim);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
 .rlabel{border-bottom:3px solid var(--dg,transparent)}
 @media (forced-colors:active){.drate .dbar i{background:Highlight}}
+
+img.feed{display:block;width:100%;min-height:120px;margin-top:8px;border-radius:8px;background:#000}

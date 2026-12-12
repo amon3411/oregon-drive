@@ -156,8 +156,9 @@ async function runCat(c, here) {
 }
 // Cameras and places (OpenStreetMap). Which kinds are shown is remembered; camera kinds also drive spoken warnings.
 let pois = [];
-const DEFAULT_KINDS = ["alpr", "speed", "red"];
+const DEFAULT_KINDS = ["flock", "alpr", "speed", "red"];
 let poiKinds = (() => { try { return JSON.parse(store.get("poi_kinds")) || DEFAULT_KINDS; } catch (e) { return DEFAULT_KINDS; } })();
+if (!store.get("poi_flock_v1")) { store.set("poi_flock_v1", "1"); if (!poiKinds.includes("flock")) { poiKinds = ["flock", ...poiKinds]; store.set("poi_kinds", JSON.stringify(poiKinds)); } }
 function showPois() { setData("poi", poiGeoJson(pois, poiKinds)); }
 async function refreshPois() {
   try { pois = await loadPois(); showPois(); $("poiNote").textContent = pois.length ? "" : "No places found."; return true; }
@@ -704,6 +705,20 @@ q.addEventListener("input", () => {
   timer = setTimeout(() => runSearch(false), 350);      // Photon is meant for typing; still debounced and abortable
 });
 
+// Live traffic camera: the image reloads every 20 s while the popup is open; tap it for full size.
+function cameraPopup(p, lngLat) {
+  const src = () => p.url ? `${p.url}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}` : "";
+  const img = p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener"><img class="feed" src="${esc(src())}" alt="Live view: ${esc(p.name)}"></a><div class="dim small feedmsg">Live view, updates every 20 seconds</div>` : `<div class="dim small">This camera has no image link.</div>`;
+  const pop = new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(lngLat)
+    .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)}${p.milepoint ? " · MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small" style="margin-top:6px">Camera courtesy of ODOT</div>`).addTo(map);
+  const el = pop.getElement(), im = el && el.querySelector("img.feed");
+  if (im) {
+    im.onerror = () => { const m = el.querySelector(".feedmsg"); if (m) m.textContent = "Couldn't load this camera. It may be offline."; };
+    const t = setInterval(() => { if (!pop.isOpen()) return clearInterval(t); im.src = src(); }, 20000);
+    pop.on("close", () => clearInterval(t));
+  }
+}
+
 /* ---------- boot ---------- */
 async function boot() {
   $("chips").innerHTML = `<button data-home="1">${icon("home", "sm")}Home</button>` + CATEGORIES.map(c => `<button data-c="${c.id}">${esc(c.label)}</button>`).join("");
@@ -740,8 +755,12 @@ async function boot() {
     onFoundClick: i => { if (cat) pickFound(i); },
     onSavedClick: (i, kind) => { const my = MP.load(store), s = kind === "home" ? my.home : kind === "work" ? my.work : my.saved[i]; if (s && !state.navOn) setDest(s.lngLat, s.name); },
     onPoiClick: (p, lngLat) => {
-      const pop = new maplibregl.Popup().setLngLat(lngLat)
-        .setHTML(`<b>${esc(p.name || p.label)}</b><div class="dim small">${esc(p.label)}</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
+      const rows = [["Type", p.label], p.maker && ["Maker", p.maker], p.owner && ["Run by", p.owner], p.maxspeed && ["Posted limit", p.maxspeed],
+        p.dir && ["Faces", p.dir.replace(/^(\d+)$/, "$1°")], p.ctype && ["Camera", p.ctype], p.since && ["Since", p.since]].filter(Boolean);
+      const about = { flock: "Reads license plates of passing vehicles. Records are held by the operator.", alpr: "Reads license plates of passing vehicles. Records are held by the operator.",
+        speed: "Automated speed enforcement. Slow to the posted limit.", red: "Photographs vehicles that run a red light." }[p.kind] || "";
+      const pop = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
+        .setHTML(`<b>${esc(p.name || p.label)}</b><div class="facts">${factRows(rows.map(([k, v]) => [esc(k), esc(v)]))}</div>${about ? `<div class="dim small" style="margin-top:6px">${esc(about)}</div>` : ""}<div class="dim small">Mapped by volunteers on OpenStreetMap, so it may be incomplete.</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
       setTimeout(() => { const b = document.getElementById("poiGo"); if (b) b.onclick = () => { pop.remove(); setDest([lngLat.lng, lngLat.lat], p.name || p.label); }; }, 0);
     },
     onStationClick: (p, lngLat) => {

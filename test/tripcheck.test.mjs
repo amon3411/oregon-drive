@@ -138,7 +138,7 @@ test("hazards are found on long straight segments with sparse vertices", () => {
 import { classifyPoi, parsePois, query } from "../www/js/poi.js";
 import { categoryTag } from "../www/js/search.js";
 test("OSM elements become cameras and places", () => {
-  assert.equal(classifyPoi({ type: "node", id: 1, lon: -121.3, lat: 44.05, tags: { man_made: "surveillance", "surveillance:type": "ALPR", manufacturer: "Flock Safety" } }).kind, "alpr");
+  assert.equal(classifyPoi({ type: "node", id: 1, lon: -121.3, lat: 44.05, tags: { man_made: "surveillance", "surveillance:type": "ALPR", manufacturer: "Flock Safety" } }).kind, "flock");
   assert.equal(classifyPoi({ type: "node", id: 2, lon: -121.3, lat: 44.05, tags: { highway: "speed_camera", maxspeed: "35" } }).name, "Speed camera (35)");
   const f = classifyPoi({ type: "way", id: 3, center: { lon: -121.31, lat: 44.06 }, tags: { amenity: "fuel", brand: "Shell" } });
   assert.deepEqual([f.kind, f.name, f.id], ["fuel", "Shell", "w3"]);
@@ -243,4 +243,12 @@ test("danger rating: clear route is low, closure is severe, reasons ordered", ()
   assert.equal(mid.reasons[0], "Chain or traction rules");
   assert.equal(dangerRating({ ...none, work: 2 }).level, "low");
   assert.equal(dangerRating({ closure: true, crash: 9, work: 9, wx: 9, icy: 9, chains: true, other: 9 }).score, 100);
+});
+
+test("Flock and other plate readers are told apart, with details", () => {
+  const f = classifyPoi({ type: "node", id: 1, lon: -121.3, lat: 44.0, tags: { man_made: "surveillance", "surveillance:type": "ALPR", manufacturer: "Flock Safety", operator: "Bend PD", "camera:direction": "90" } });
+  assert.equal(f.kind, "flock"); assert.equal(f.owner, "Bend PD"); assert.equal(f.dir, "90"); assert.equal(f.maker, "Flock Safety");
+  assert.equal(classifyPoi({ type: "node", id: 2, lon: -121.3, lat: 44.0, tags: { "surveillance:type": "ALPR", manufacturer: "Vigilant" } }).kind, "alpr");
+  const sp = classifyPoi({ type: "node", id: 3, lon: -121.3, lat: 44.0, tags: { highway: "speed_camera", maxspeed: "35" } });
+  assert.equal(sp.kind, "speed"); assert.equal(sp.maxspeed, "35");
 });

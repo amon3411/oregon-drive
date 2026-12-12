@@ -50,6 +50,7 @@ class Net:
                 p = lerp(0.52)    # a speed camera on the route, a gas station in town
                 return r.fulfill(json={"elements": [
                     {"type": "node", "id": 9, "lon": p[0], "lat": p[1], "tags": {"highway": "speed_camera", "maxspeed": "45"}},
+                    {"type": "node", "id": 11, "lon": A[0] + 0.02, "lat": A[1], "tags": {"man_made": "surveillance", "surveillance:type": "ALPR", "manufacturer": "Flock Safety", "operator": "Test PD", "camera:direction": "90"}},
                     {"type": "node", "id": 10, "lon": A[0] + 0.01, "lat": A[1], "tags": {"amenity": "fuel", "name": "Test Gas"}}]})
             if "maxspeed" in u: return r.fulfill(json={"elements": []})
             if "around" in u:
@@ -152,8 +153,11 @@ def places_layer(pw):
     ok(net.count("overpass") >= 1, "places should load from Overpass")
     a.page.click("#lyPoi"); a.page.wait_for_timeout(300)
     ok(a.visible("#poiPanel") and "Speed cameras" in a.text("#poiPanel"), "places panel missing")
-    n = a.page.evaluate("JSON.parse(localStorage.getItem('cache:pois2')).v.length")
-    ok(n == 2, f"expected 2 cached places, got {n}")
+    n = a.page.evaluate("JSON.parse(localStorage.getItem('cache:pois3')).v.length")
+    ok(n == 3, f"expected 3 cached places, got {n}")
+    kinds = a.page.evaluate("JSON.parse(localStorage.getItem('cache:pois3')).v.map(p => p.kind)")
+    ok("flock" in kinds, f"Flock camera not recognised: {kinds}")
+    ok("Flock cameras" in a.text("#poiPanel"), "Flock toggle missing")
     a.shot("places-panel"); a.close()
 
 def camera_warning(pw):
