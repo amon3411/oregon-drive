@@ -91,20 +91,26 @@ export function parseNearby(el, from) {
     addr: [street, t["addr:city"]].filter(Boolean).join(", "), open24: hours === "24/7", hours };
 }
 const nmemo = new Map();
+// Overpass reports overload as a normal 200 reply with a "remark" and no results, so look for it.
+export const overpassFailed = j => !j || typeof j !== "object" || (j.remark && /error|timed out|out of memory|too busy/i.test(j.remark) && !(j.elements && j.elements.length));
 export async function searchNearby(cat, center, signal) {
   const key = cat.id + "@" + center.map(x => x.toFixed(2)).join(",");
   if (nmemo.has(key)) return nmemo.get(key);
-  let err;
-  for (const radius of [12000, 40000]) {                // widen once if the first ring is nearly empty
+  let err, best = [];
+  for (const radius of [4000, 12000, 40000]) {          // small ring first (fast in a city), widen if it finds little
+    let got = null;
     for (const ep of ENDPOINTS) {
       try {
         const j = await fetchJson(`${ep}?data=${encodeURIComponent(nearbyQuery(cat, center, radius))}`, { timeout: 30000, signal });
-        const rows = ((j && j.elements) || []).map(e => parseNearby(e, center)).filter(Boolean).sort((a, b) => a.dist - b.dist);
-        if (rows.length >= 5 || radius === 40000) { const out = rows.slice(0, 30); nmemo.set(key, out); return out; }
+        if (overpassFailed(j)) throw new Error("The map data service is busy");
+        got = ((j.elements) || []).map(e => parseNearby(e, center)).filter(Boolean).sort((a, b) => a.dist - b.dist);
         break;
       } catch (e) { err = e; if (e.name === "AbortError") throw e; }
     }
+    if (!got) continue;
+    best = got;
+    if (got.length >= 8) break;
   }
-  if (err) throw err;
-  return [];
+  if (!best.length && err) throw err;                   // nothing came back and something failed: say so instead of "nothing found"
+  const out = best.slice(0, 30); if (out.length) nmemo.set(key, out); return out;
 }

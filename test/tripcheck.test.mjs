@@ -183,3 +183,10 @@ test("price age text", () => {
   assert.equal(ageText(now - 30 * 60000, now), "just now"); assert.equal(ageText(now - 5 * 3600000, now), "5 h ago");
   assert.equal(ageText(now - 86400000, now), "yesterday"); assert.equal(ageText(now - 3 * 86400000, now), "3 days ago");
 });
+
+import { overpassFailed } from "../www/js/poi.js";
+test("Overpass overload replies are recognised as failures, real empties are not", () => {
+  assert.equal(overpassFailed({ elements: [], remark: 'runtime error: Query timed out in "query" at line 1' }), true);
+  assert.equal(overpassFailed({ elements: [] }), false);
+  assert.equal(overpassFailed({ elements: [{ id: 1 }], remark: "runtime error: out of memory" }), false);   // partial results still usable
+});
