@@ -92,7 +92,7 @@ export function parseNearby(el, from) {
 }
 const nmemo = new Map();
 // Overpass reports overload as a normal 200 reply with a "remark" and no results, so look for it.
-export const overpassFailed = j => !j || typeof j !== "object" || (j.remark && /error|timed out|out of memory|too busy/i.test(j.remark) && !(j.elements && j.elements.length));
+export const overpassFailed = j => !j || typeof j !== "object" || !!(j.remark && /error|timed out|out of memory|too busy/i.test(j.remark) && !(j.elements && j.elements.length));
 export async function searchNearby(cat, center, signal) {
   const key = cat.id + "@" + center.map(x => x.toFixed(2)).join(",");
   if (nmemo.has(key)) return nmemo.get(key);
