@@ -49,3 +49,19 @@ test("classify sorts incident text into categories", () => {
   assert.equal(classify("paving operations"), "work");
   assert.equal(classify("something else"), "incident");
 });
+
+import { normalizeRwis, normalizeDms, describeRwis } from "../www/js/roadwx.js";
+test("RWIS inventory and status merge by station id", () => {
+  const inv = { RwisInventory: [{ "station-id": "7", "station-name": "Santiam Pass", latitude: 44.42, longitude: -121.86 }] };
+  const stat = { RwisStatus: [{ "station-id": "7", "air-temperature": 28, "surface-temperature": 31, "surface-condition": "Ice Warning", "wind-speed": 14 }] };
+  const [s] = normalizeRwis(inv, stat);
+  assert.equal(s.name, "Santiam Pass");
+  assert.equal(s.surface, 31); assert.equal(s.icy, true);
+  assert.match(describeRwis(s), /road 31°F/);
+});
+test("DMS message text is joined from status lines", () => {
+  const inv = [{ "device-id": "3", "device-name": "US20 MP 80", latitude: 44.3, longitude: -121.6 }];
+  const stat = [{ "device-id": "3", "message-line1": "CHAINS REQUIRED", "message-line2": "SANTIAM PASS" }];
+  const [d] = normalizeDms(inv, stat);
+  assert.equal(d.msg, "CHAINS REQUIRED / SANTIAM PASS");
+});

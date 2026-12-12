@@ -74,7 +74,7 @@ export async function loadIncidents() {
 export const CAMERA_PATHS = ["Cctv/Inventory", "CCTV/Inventory"];
 
 // Find the first array of objects that look like camera records, wherever it sits in the response.
-function findRecords(raw) {
+export function findRecords(raw) {
   if (Array.isArray(raw) && raw.length && typeof raw[0] === "object") return raw;
   if (raw && typeof raw === "object") {
     for (const k in raw) {

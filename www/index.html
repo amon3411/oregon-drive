@@ -26,6 +26,8 @@
     <symbol id="i-nav" viewBox="0 0 24 24"><path d="M12 3 5 20l7-4 7 4Z"/></symbol>
     <symbol id="i-turn" viewBox="0 0 24 24"><path d="M7 20v-8a3 3 0 0 1 3-3h7M13 5l4 4-4 4"/></symbol>
     <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 18 18 6"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Z"/><path d="M12 9v7"/></symbol>
+    <symbol id="i-sign" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="9" rx="1.5"/><path d="M8 15v5M16 15v5M7 10h10"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </defs>
 </svg>
@@ -51,9 +53,11 @@
   <button id="lyInc" class="fab on" aria-label="Toggle incidents"><svg class="ic"><use href="#i-cone"/></svg></button>
   <button id="lyWx" class="fab on" aria-label="Toggle weather alerts"><svg class="ic"><use href="#i-wx"/></svg></button>
   <button id="lyCam" class="fab on" aria-label="Toggle cameras"><svg class="ic"><use href="#i-cam"/></svg></button>
+  <button id="lyRw" class="fab on" aria-label="Toggle road stations and signs"><svg class="ic"><use href="#i-temp"/></svg></button>
   <button id="lyMe" class="fab on" aria-label="My location"><svg class="ic"><use href="#i-locate"/></svg></button>
 </div>
 
+<div id="speed" aria-label="Speed"><b id="spdNum">0</b><span>mph</span></div>
 <div id="banner" role="status"><svg class="ic"><use href="#i-alert"/></svg><span id="bannerTxt"></span></div>
 <div id="sheet"></div>
 
@@ -71,6 +75,8 @@
   <details><summary>Debug: last responses</summary>
     <div class="hint">Incidents</div><pre id="debug">Nothing fetched yet.</pre>
     <div class="hint">Cameras</div><pre id="debugCam">Nothing fetched yet.</pre>
+    <div class="hint">Road weather stations</div><pre id="debugRw">Nothing fetched yet.</pre>
+    <div class="hint">Message signs</div><pre id="debugDms">Nothing fetched yet.</pre>
   </details>
   <p class="dim small">Map data © OpenStreetMap contributors, tiles by OpenFreeMap. Incidents and cameras courtesy of ODOT TripCheck. Weather alerts from the National Weather Service. Routing uses the public OSRM demo server, which is for testing only.</p>
 </main>

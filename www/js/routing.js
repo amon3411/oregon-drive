@@ -28,6 +28,6 @@ export function instruction(step) {
 // TripCheck incidents within `meters` of the route line.
 export function incidentsNearRoute(route, incidents, meters = 500) {
   if (!route) return [];
-  const pts = route.geometry.coordinates.filter((_, i) => i % 5 === 0);
+  const all = route.geometry.coordinates, pts = all.filter((_, i) => i % 5 === 0).concat([all[all.length - 1]]);
   return incidents.filter(x => pts.some(p => haversine(p, [x.lon, x.lat]) < meters));
 }

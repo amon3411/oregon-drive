@@ -8,6 +8,8 @@ export const store = {
 export const state = {
   incidents: [],   // { id, lat, lon, title, detail, kind }
   cameras: [],     // { id, name, route, milepoint, url, lat, lon }
+  rwis: [],        // road weather stations
+  dms: [],         // message signs
   nws: [],         // { id, headline, severity, area }
   dest: null,      // { lngLat, name }
   route: null,     // OSRM route object

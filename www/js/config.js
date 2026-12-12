@@ -37,3 +37,11 @@ export const QUICK = [
   { name: "Corvallis",    lngLat: [-123.2620, 44.5646] },
   { name: "Eugene",       lngLat: [-123.0868, 44.0521] }
 ];
+
+// Mountain passes shown on the Alerts tab. Add more as the service area grows.
+export const PASSES = [
+  { name: "Santiam Pass (US-20)", lngLat: [-121.8667, 44.4254] },
+  { name: "Willamette Pass (OR-58)", lngLat: [-122.0390, 43.5940] },
+  { name: "Sisters", lngLat: [-121.5492, 44.2910] }
+];
+export const POLL2 = { rwis: 300000, dms: 300000 };

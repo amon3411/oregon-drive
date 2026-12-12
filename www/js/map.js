@@ -17,7 +17,7 @@ async function pickStyle() {
   return OSM_STYLE;
 }
 
-export async function createMap({ onIncidentClick, onCameraClick, onMapClick }) {
+export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onMapClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
@@ -43,6 +43,15 @@ export async function createMap({ onIncidentClick, onCameraClick, onMapClick }) 
   map.addLayer({ id: "cam", type: "circle", source: "cam", minzoom: 8, paint: {
     "circle-radius": 5.5, "circle-color": "#5f6368", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
 
+  map.addSource("rwis", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "rwis", type: "circle", source: "rwis", minzoom: 7, paint: {
+    "circle-radius": 7, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
+    "circle-color": ["case", ["get", "icy"], "#00b0ff", "#34a853"] } });
+
+  map.addSource("dms", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "dms", type: "circle", source: "dms", minzoom: 8, paint: {
+    "circle-radius": 6, "circle-color": "#202124", "circle-stroke-color": "#fdd663", "circle-stroke-width": 2.5 } });
+
   map.addSource("inc", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "inc", type: "circle", source: "inc", paint: {
     "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2.5,
@@ -53,8 +62,10 @@ export async function createMap({ onIncidentClick, onCameraClick, onMapClick }) 
 
   map.on("click", "inc", ev => onIncidentClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "cam", ev => onCameraClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "rwis", ev => onStationClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "dms", ev => onStationClick(ev.features[0].properties, ev.lngLat));
   map.on("click", ev => {
-    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam"] }).length) return;
+    if (map.queryRenderedFeatures(ev.point, { layers: ["inc", "cam", "rwis", "dms"] }).length) return;
     onMapClick([ev.lngLat.lng, ev.lngLat.lat]);
   });
   return map;

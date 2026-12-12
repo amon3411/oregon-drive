@@ -1,4 +1,4 @@
-import { QUICK, POLL, CACHE_TTL, REGION } from "./config.js";
+import { QUICK, POLL, POLL2, CACHE_TTL, REGION, PASSES } from "./config.js";
 import { store, state } from "./store.js";
 import { esc, inRegion, haversine, fmtDist, fmtTime, miles } from "./util.js";
 import { loadIncidents, loadCameras, KINDS } from "./tripcheck.js";
@@ -10,6 +10,7 @@ import { fetchRoute, instruction, incidentsNearRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
+import { loadRwis, loadDms, describeRwis } from "./roadwx.js";
 
 const $ = id => document.getElementById(id);
 const sheet = $("sheet"), turnEl = $("turn");
@@ -73,6 +74,40 @@ async function refreshCameras(force = false) {
   } catch (e) { $("debugCam").textContent = String(e.message || e); return false; }
 }
 
+async function refreshRwis() {
+  try {
+    const { debug, list } = await loadRwis();
+    $("debugRw").textContent = JSON.stringify(debug, null, 1);
+    state.rwis = list; setData("rwis", incidentsGeoJson(list)); renderAlerts(); return true;
+  } catch (e) { $("debugRw").textContent = String(e.message || e); return e.message === "NO_KEY" ? true : false; }
+}
+async function refreshDms() {
+  try {
+    const { debug, list } = await loadDms();
+    $("debugDms").textContent = JSON.stringify(debug, null, 1);
+    state.dms = list; setData("dms", incidentsGeoJson(list)); renderAlerts(); return true;
+  } catch (e) { $("debugDms").textContent = String(e.message || e); return e.message === "NO_KEY" ? true : false; }
+}
+
+function nearest(list, pos, maxM) {
+  let best = null, bd = maxM;
+  list.forEach(x => { const d = haversine(pos, [x.lon, x.lat]); if (d < bd) { bd = d; best = x; } });
+  return best;
+}
+// One card per mountain pass: nearest road station, sign, camera and incidents.
+function passCards() {
+  if (!PASSES.length) return "";
+  return PASSES.map((p, i) => {
+    const st = nearest(state.rwis, p.lngLat, 15000), sg = nearest(state.dms.filter(d => d.msg), p.lngLat, 15000), cam = nearest(state.cameras, p.lngLat, 8000);
+    const inc = state.incidents.filter(x => haversine(p.lngLat, [x.lon, x.lat]) < 15000);
+    let chips = "";
+    if (st) chips += `<span class="chip-warn ${st.icy ? "" : "chip-ok"}">${icon("temp", "sm")}${esc(describeRwis(st))}</span>`;
+    if (inc.length) chips += `<span class="chip-warn chip-bad">${icon("alert", "sm")}${inc.length} incident${inc.length > 1 ? "s" : ""}</span>`;
+    return `<div class="pass"><div class="t">${esc(p.name)}</div>${sg ? `<div class="s">Sign: ${esc(sg.msg)}</div>` : ""}<div class="rowline">${chips || `<span class="dim small">No station data nearby yet</span>`}</div>
+      <div class="go"><button data-p="${i}">Show on map</button>${cam ? `<button data-pc="${i}">Camera</button>` : ""}</div></div>`;
+  }).join("");
+}
+
 function alertRow(ico, kind, title, sub, i) {
   return `<div class="item" ${i === undefined ? "" : `data-i="${i}"`}><span class="ico ${kind}">${icon(ico)}</span><div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
@@ -92,6 +127,7 @@ function renderAlerts() {
   if (hereWx) h += `<div class="section">Weather ${state.userPos ? "here" : "in Bend"}</div>` + weatherCard(hereWx);
   h += `<div class="section">Weather alerts</div>`;
   h += state.nws.length ? state.nws.map(a => alertRow("wx", /severe|extreme/i.test(a.severity) ? "bad" : "warn", a.headline, (a.area || "").slice(0, 140))).join("") : `<div class="empty">No active weather alerts.</div>`;
+  h += `<div class="section">Mountain passes</div>` + passCards();
   h += `<div class="section">Road incidents</div>`;
   const shown = state.incidents.map((x, i) => [x, i]).filter(([x]) => !hidden.has(x.kind));
   h += shown.length ? shown.map(([x, i]) => alertRow(KIND_ICON[x.kind], /crash|closure/.test(x.kind) ? "bad" : "warn", x.title, x.detail, i)).join("") : `<div class="empty">No incidents in the selected types, or TripCheck isn't connected yet.</div>`;
@@ -105,6 +141,11 @@ function renderAlerts() {
     const x = state.incidents[+n.dataset.i]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 });
   });
   el.querySelectorAll("[data-h]").forEach(n => n.onclick = () => { const x = hs[+n.dataset.h]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 }); });
+  el.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { show("map"); map.flyTo({ center: PASSES[+b.dataset.p].lngLat, zoom: 11 }); });
+  el.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => {
+    const p = PASSES[+b.dataset.pc], cam = nearest(state.cameras, p.lngLat, 8000); show("map");
+    map.flyTo({ center: [cam.lon, cam.lat], zoom: 12 }); setTimeout(() => cameraPopup(cam, [cam.lon, cam.lat]), 600);
+  });
   el.querySelectorAll("#kinds button").forEach(b => b.onclick = () => {
     hidden.has(b.dataset.k) ? hidden.delete(b.dataset.k) : hidden.add(b.dataset.k);
     store.set("hidden_kinds", JSON.stringify([...hidden])); applyFilter(); renderAlerts();
@@ -151,11 +192,17 @@ async function getRoute() {
     map.fitBounds(coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])),
       { padding: { top: 130, bottom: 240, left: 40, right: 40 } });
     const hits = incidentsNearRoute(state.route, state.incidents);
+    const signs = incidentsNearRoute(state.route, state.dms.filter(d => d.msg), 400);
+    const icy = incidentsNearRoute(state.route, state.rwis.filter(r => r.icy), 3000);
+    const crash = hits.filter(x => x.kind === "crash" || x.kind === "closure").length;
     const via = (state.route.legs[0].steps.find(s => s.name && s.distance > 20000) || {}).name;
     sheet.innerHTML = `<div class="handle"></div>
       <div class="eta"><b>${fmtTime(state.route.duration)}</b><span>(${miles(state.route.distance).toFixed(0)} mi)</span></div>
       <div class="sub">Fastest route${via ? " via " + esc(via) : ""}${from === BEND ? " · starting from Bend" : ""}</div>
-      ${hits.length ? `<div class="chip-warn">${icon("cone")}${hits.length} incident${hits.length > 1 ? "s" : ""} near route</div>` : ""}
+      <div class="rowline">${hits.length ? `<span class="chip-warn ${crash ? "chip-bad" : ""}">${icon("cone", "sm")}${hits.length} incident${hits.length > 1 ? "s" : ""}${crash ? ` (${crash} crash/closure)` : ""}</span>` : ""}
+      ${icy.length ? `<span class="chip-warn">${icon("temp", "sm")}Freezing at ${icy.length} station${icy.length > 1 ? "s" : ""}</span>` : ""}
+      ${signs.length ? `<span class="chip-warn">${icon("sign", "sm")}${esc(signs[0].msg.slice(0, 60))}</span>` : ""}
+      ${!hits.length && !icy.length ? `<span class="chip-warn chip-ok">Clear on current data</span>` : ""}</div>
       <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="clear">Clear</button></div>`;
     $("startNav").onclick = startNav;
     $("clear").onclick = clearAll;
@@ -169,7 +216,7 @@ async function getRoute() {
 function startNav() {
   if (!state.route) return;
   state.navOn = true; state.stepIdx = 1; spoken = {};
-  sheet.style.display = "none"; turnEl.style.display = "flex";
+  sheet.style.display = "none"; turnEl.style.display = "flex"; $("speed").style.display = "flex";
   const first = state.route.legs[0].steps[0];
   $("turnDist").textContent = ""; $("turnTxt").textContent = first ? instruction(first) : "Start";
   say($("turnTxt").textContent);
@@ -177,7 +224,7 @@ function startNav() {
   startLocation();
 }
 function stopNav() {
-  state.navOn = false; turnEl.style.display = "none"; keepAwake(false);
+  state.navOn = false; turnEl.style.display = "none"; $("speed").style.display = "none"; keepAwake(false);
   try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
 }
 function navUpdate() {
@@ -194,8 +241,9 @@ function navUpdate() {
 
 /* ---------- location ---------- */
 function startLocation() {
-  watchLocation(pos => {
+  watchLocation((pos, c) => {
     state.userPos = pos;
+    if (c && c.speed !== null && c.speed !== undefined) $("spdNum").textContent = Math.round(c.speed * 2.23694);   // m/s to mph
     if (!userMarker) {
       const el = document.createElement("div"); el.className = "me";
       userMarker = new maplibregl.Marker({ element: el });
@@ -226,6 +274,12 @@ q.addEventListener("input", () => {
   }, 450);   // be polite to the free Nominatim service
 });
 
+function cameraPopup(p, lngLat) {
+  const img = p.url ? `<img src="${esc(p.url)}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}" alt="${esc(p.name)}" style="width:100%;border-radius:8px;margin-top:8px;background:#000;min-height:80px">` : `<div class="dim small">No image link for this camera</div>`;
+  new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
+    .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)}${p.milepoint ? " · MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small" style="margin-top:6px">Camera courtesy of ODOT</div>`).addTo(map);
+}
+
 /* ---------- boot ---------- */
 async function boot() {
   $("chips").innerHTML = QUICK.map((p, i) => `<button data-i="${i}">${esc(p.name)}</button>`).join("");
@@ -233,7 +287,7 @@ async function boot() {
 
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
-  toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]);
+  toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
   $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else banner("Waiting for a location fix…"); };
   $("turnEnd").onclick = () => { stopNav(); sheet.style.display = "block"; };
 
@@ -243,11 +297,13 @@ async function boot() {
   await createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
-    onCameraClick: (p, lngLat) => {
-      const img = p.url ? `<img src="${esc(p.url)}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}" alt="${esc(p.name)}" style="width:100%;border-radius:8px;margin-top:8px;background:#000;min-height:80px">` : `<div class="dim small">No image link for this camera</div>`;
-      new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
-        .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)}${p.milepoint ? " · MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small" style="margin-top:6px">Camera courtesy of ODOT</div>`).addTo(map);
+    onStationClick: (p, lngLat) => {
+      const s = (p.kind === "dms" ? state.dms : state.rwis).find(x => String(x.id) === String(p.id));
+      if (!s) return;
+      const body = s.kind === "dms" ? (s.msg ? esc(s.msg) : "<span class='dim'>Sign is blank</span>") : esc(describeRwis(s)) + (s.icy ? `<div class="chip-warn" style="margin-top:8px">${icon("temp", "sm")}Freezing: watch for ice</div>` : "");
+      new maplibregl.Popup({ maxWidth: "260px" }).setLngLat(lngLat).setHTML(`<b>${esc(s.name)}</b><div class="small" style="margin-top:4px">${body}</div>`).addTo(map);
     },
+    onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
     onMapClick: lngLat => setDest(lngLat, "Dropped pin")
   });
 
@@ -257,11 +313,12 @@ async function boot() {
   const incPoll = poll(refreshIncidents, POLL.incidents);
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
+  const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms);
   applyFilter(); loadHereWeather();
 
   $("save").onclick = () => {
     store.set("tc_key", $("key").value.trim()); store.set("tc_proxy", $("proxy").value.trim());
-    show("map"); incPoll.now(); refreshCameras(true);
+    show("map"); incPoll.now(); rwPoll.now(); dmPoll.now(); refreshCameras(true);
   };
 
   const native = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
