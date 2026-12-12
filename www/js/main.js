@@ -301,7 +301,17 @@ function toast(t) {
   let el = $("toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; document.body.appendChild(el); }
   el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2600);
 }
-function drawSaved() { setData("saved", MP.mapPoints(MP.load(store))); }
+function renderMyPlaces() {
+  const my = MP.load(store), el = $("myPlaces"); if (!el) return;
+  const rows = [my.home && { ...my.home, k: "home", ic: "home", tag: "Home" }, my.work && { ...my.work, k: "work", ic: "work", tag: "Work" }, ...my.saved.map((s, i) => ({ ...s, k: "star", i, ic: "star", tag: "Saved" }))].filter(Boolean);
+  el.innerHTML = rows.length ? rows.map((r, n) => `<div class="mp" data-n="${n}">${icon(r.ic, "sm")}<span><b>${esc(r.name.split(",")[0])}</b><small>${r.tag}</small></span><button data-x="${n}" aria-label="Remove">${icon("close", "sm")}</button></div>`).join("") : `<div class="dim small">Nothing saved yet. Open a place and tap Save, or set Home and Work from the search box.</div>`;
+  el.querySelectorAll(".mp").forEach(n => n.onclick = () => { const r = rows[+n.dataset.n]; $("poiPanel").style.display = "none"; $("lyPoi").classList.remove("on"); setDest(r.lngLat, r.name); });
+  el.querySelectorAll("[data-x]").forEach(n => n.onclick = ev => { ev.stopPropagation(); const r = rows[+n.dataset.x]; if (r.k === "star") MP.toggleSaved(store, r.name, r.lngLat); else MP.clearSlot(store, r.k); drawSaved(); });
+}
+function drawSaved() {
+  renderMyPlaces(); setData("saved", MP.mapPoints(MP.load(store))); }
+const avoidOpts = () => { try { return JSON.parse(store.get("avoid")) || {}; } catch (e) { return {}; } };
+function toggleAvoid(k) { const a = avoidOpts(); a[k] = !a[k]; store.set("avoid", JSON.stringify(a)); getRoute(); }
 function drawDest() {
   const pts = [...(state.stops || []), state.dest].filter(Boolean).map(x => x.lngLat);
   setData("dest", pts.length ? { type: "FeatureCollection", features: pts.map(c => point(c)) } : null);
@@ -360,7 +370,8 @@ async function getRoute() {
   const from = await getOrigin();
   try {
     state.from = from;
-    state.routes = rankRoutes(await fetchRoutes(from, state.dest.lngLat, (state.stops || []).map(x => x.lngLat)), routeCtx());
+    const got = await fetchRoutes(from, state.dest.lngLat, (state.stops || []).map(x => x.lngLat), avoidOpts());
+    state.routes = rankRoutes(got, routeCtx()); state.routes.ignoredAvoid = got.ignoredAvoid;
     selectRoute(0, true);
   } catch (e) {
     sheet.innerHTML = `<div class="handle"></div><div class="sub">${esc(e.message)}</div><div class="actions"><button class="btn" id="clear">Clear</button></div>`;
@@ -406,8 +417,10 @@ function renderRouteSheet() {
     <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi) · arrive ${new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
     <div class="sub">${routeLabel(x, i)}${viaOf(r) ? " via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
     <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
+    <div class="qa avoid"><button id="avHw" class="lchip ${avoidOpts().highways ? "on" : ""}">Avoid highways</button><button id="avToll" class="lchip ${avoidOpts().tolls ? "on" : ""}">Avoid tolls</button></div>${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
     ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop">${icon("close", "sm")}</button></div>`).join("")}
     <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="addStop">${icon("pin")}Add stop</button><button class="btn" id="clear">Clear</button></div>`;
+  $("avHw").onclick = () => toggleAvoid("highways"); $("avToll").onclick = () => toggleAvoid("tolls");
   $("addStop").onclick = () => { state.pickFor = "stop"; q.value = ""; q.placeholder = "Search for a stop"; q.focus(); };
   sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });
   sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
@@ -688,6 +701,10 @@ async function boot() {
   await mapReady;
   drawSaved();
   map.on("dragend", () => { if (cat && catCenter && haversine(catCenter, [map.getCenter().lng, map.getCenter().lat]) > 1500) $("areaBtn").style.display = "block"; });
+  // Compass: appears when the map is rotated or tilted, tap to point north again.
+  const compass = () => { const b = map.getBearing(), p = map.getPitch(), el = $("compass"); if (!el) return; el.style.display = Math.abs(b) > 1 || (p > 1 && !state.navOn) ? "flex" : "none"; $("compassIc").style.transform = `rotate(${-b}deg)`; };
+  map.on("rotate", compass); map.on("pitch", compass);
+  $("compass").onclick = () => map.easeTo({ bearing: 0, pitch: 0, duration: 400 });
   map.on("dragstart", ev => { if (state.navOn && ev.originalEvent) { follow = false; $("recenter").style.display = "flex"; } });
   setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));
   showPois();

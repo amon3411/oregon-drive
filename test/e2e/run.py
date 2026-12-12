@@ -262,10 +262,26 @@ def add_stop(pw):
     ok("Stop 1" not in a.text("#sheet"), "stop should be removable")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def avoid_compass_places(pw):
+    net = Net(); a = App(pw, net)
+    a.route_to_sisters()
+    a.page.click("#avHw"); a.page.wait_for_timeout(2500)
+    last = [h for h in net.hits if "osrm" in h][-1]
+    ok("exclude=motorway" in last, f"avoid highways should ask the router to exclude motorways: {last}")
+    ok("on" in (a.page.get_attribute("#avHw", "class") or ""), "avoid highways chip should be on")
+    a.page.click("#clear")
+    a.page.evaluate("map && 0") if False else None
+    a.page.evaluate("window.__map && window.__map.setBearing(40)")
+    a.page.click("#q"); a.page.wait_for_timeout(200)
+    a.page.locator("#results [data-r]", has_text="Bend").first.click(); a.page.wait_for_timeout(400)
+    a.page.click("#qaSave"); a.page.click("#clear"); a.page.click("#lyPoi"); a.page.wait_for_timeout(200)
+    ok("Bend" in a.text("#myPlaces"), "saved place should be listed under Your places")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

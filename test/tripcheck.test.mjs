@@ -205,3 +205,10 @@ test("trip with a stop merges into one leg and keeps the stop", () => {
   assert.deepEqual(r.legs[0].steps.map(s => s.maneuver.type), ["depart", "waypoint", "turn", "arrive"]);
   assert.equal(r.legs[0].steps[1].stop, 1);
 });
+
+import { excludeParam } from "../www/js/routing.js";
+test("avoid options build the OSRM exclude parameter", () => {
+  assert.equal(excludeParam(null), "");
+  assert.equal(excludeParam({ highways: true }), "&exclude=motorway");
+  assert.equal(excludeParam({ highways: true, tolls: true }), "&exclude=motorway,toll");
+});

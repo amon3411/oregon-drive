@@ -11,12 +11,17 @@ export async function fetchRoute(from, to) {
 }
 
 // Up to 3 alternatives in one request. The public demo may return fewer.
-export async function fetchRoutes(from, to, stops = []) {
+export const excludeParam = avoid => { const l = []; if (avoid && avoid.highways) l.push("motorway"); if (avoid && avoid.tolls) l.push("toll"); return l.length ? `&exclude=${l.join(",")}` : ""; };
+// `avoid` = { highways, tolls }. If the server can't honour an exclusion, the plain route is returned with `.ignoredAvoid` set.
+export async function fetchRoutes(from, to, stops = [], avoid = null) {
   const pts = [from, ...stops, to].map(c => `${c[0]},${c[1]}`).join(";");
-  const url = `${OSRM_URL}${pts}?overview=full&geometries=geojson&steps=true&alternatives=${stops.length ? 0 : 3}`;
-  const j = await fetchJson(url, { timeout: 25000 });
+  const base = `${OSRM_URL}${pts}?overview=full&geometries=geojson&steps=true&alternatives=${stops.length ? 0 : 3}`;
+  let j, ignored = false;
+  const ex = excludeParam(avoid);
+  try { j = await fetchJson(base + ex, { timeout: 25000 }); if (ex && (!j.routes || !j.routes.length)) throw new Error("none"); }
+  catch (e) { if (!ex) throw e; ignored = true; j = await fetchJson(base, { timeout: 25000 }); }
   if (!j.routes || !j.routes.length) throw new Error("No route found");
-  return j.routes.map(mergeLegs);
+  const out = j.routes.map(mergeLegs); out.ignoredAvoid = ignored; return out;
 }
 
 // A trip with stops comes back as one leg per stop. Join them into a single leg of steps so navigation works unchanged;

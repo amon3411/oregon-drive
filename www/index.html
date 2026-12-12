@@ -60,6 +60,7 @@
 
 <button id="areaBtn" class="btn">Search this area</button>
 <div class="fabs">
+  <button id="compass" class="fab" aria-label="Reset north" style="display:none"><svg class="ic" id="compassIc"><use href="#i-nav"/></svg></button>
   <button id="lyPoi" class="fab" aria-label="Map layers"><svg class="ic"><use href="#i-layers"/></svg></button>
 </div>
 <button id="lyMe" class="fab on" aria-label="My location"><svg class="ic"><use href="#i-locate"/></svg></button>
@@ -80,6 +81,8 @@
     <button id="lyRw" class="lchip on"><svg class="ic"><use href="#i-temp"/></svg>Stations and signs</button>
     <button id="lySpeed" class="lchip on"><svg class="ic"><use href="#i-nav"/></svg>Speed</button>
   </div>
+  <div class="lgrp">Your places</div>
+  <div id="myPlaces" class="myplaces"></div>
   <div class="lgrp">Cameras and places</div>
   <div id="poiChips" class="lchips"></div>
   <div class="small dim" id="poiNote"></div>
