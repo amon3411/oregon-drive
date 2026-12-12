@@ -8,7 +8,9 @@
     "test": "node --test test/*.test.mjs",
     "sync": "npm run build && cap sync android",
     "icons": "capacitor-assets generate --android",
-    "apk:debug": "npm run sync && cd android && ./gradlew assembleDebug"
+    "apk:debug": "npm run sync && cd android && ./gradlew assembleDebug",
+    "e2e": "python3 test/e2e/run.py",
+    "check": "npm test && npm run e2e"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.1",

@@ -1,0 +1,135 @@
+"""End-to-end tests: the real app in headless Chromium with every outside service stubbed.
+
+Run:  npm run e2e            (needs: pip install playwright && playwright install chromium)
+Output: pass/fail per scenario, screenshots in test/e2e/out/
+No network and no GPS hardware needed: the TripCheck, NWS, OSRM, Photon and Nominatim replies are
+fixtures below, and the phone's GPS is moved along the route by the test.
+"""
+import os, re, subprocess, sys, time, traceback
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WWW = os.path.join(HERE, "..", "..", "www")
+OUT = os.path.join(HERE, "out"); os.makedirs(OUT, exist_ok=True)
+PORT = 8137
+
+# ---------- fixtures ----------
+A = [-121.3153, 44.0582]; B = [-121.8667, 44.4254]          # Bend -> near Sisters/Santiam
+def lerp(t): return [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]
+def line(n=60): return {"type": "LineString", "coordinates": [lerp(i / (n - 1)) for i in range(n)]}
+def step(name, dist, loc, t="turn", mod="left"): return {"name": name, "distance": dist, "maneuver": {"type": t, "modifier": mod, "location": loc}}
+MID = lerp(0.5)
+ROUTE_FAST = {"duration": 3600, "distance": 90000, "geometry": line(),
+              "legs": [{"steps": [step("US 20", 45000, A, "depart"), step("OR 126", 45000, MID, "turn", "right"), step("", 0, B, "arrive")]}]}
+ROUTE_ALT = {"duration": 4500, "distance": 110000, "geometry": {"type": "LineString", "coordinates": [A, [-121.9, 44.1]]},
+             "legs": [{"steps": [step("OR 22", 110000, A, "depart"), step("", 0, [-121.9, 44.1], "arrive")]}]}
+def incidents(at):
+    return {"incidents": [{"incident-id": "1", "headline": "Two vehicle crash", "comments": "crash blocking lane",
+                           "location": {"location-name": "US 20", "start-location": {"start-lat": at[1], "start-long": at[0]}}}]}
+PHOTON = {"features": [{"geometry": {"coordinates": [-121.31, 44.06]}, "properties": {"name": "Bend", "state": "Oregon"}}]}
+NOMI = [{"display_name": "Bend, Oregon", "lon": "-121.31", "lat": "44.06"}]
+
+class Net:
+    """Records which outside services the app called, and lets a test change what they return."""
+    def __init__(self): self.hits = []; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]
+    def handler(self, r):
+        u = r.request.url; self.hits.append(u)
+        if "odot.state" in u:
+            if self.tc_status != 200: return r.fulfill(status=self.tc_status, body="{}")
+            return r.fulfill(json=self.inc if "Incidents" in u and "Metadata" not in u else {})
+        if "osrm" in u: return r.fulfill(json={"routes": self.routes})
+        if "photon" in u: return r.fulfill(json=PHOTON)
+        if "nominatim" in u: return r.fulfill(json=NOMI)
+        return r.abort()
+    def count(self, s): return sum(1 for h in self.hits if s in h)
+
+EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass)")
+
+class App:
+    def __init__(self, pw, net, at=A, dark=False):
+        self.net = net
+        self.browser = pw.chromium.launch()
+        self.ctx = self.browser.new_context(viewport={"width": 390, "height": 800}, device_scale_factor=2,
+                                            geolocation={"latitude": at[1], "longitude": at[0], "accuracy": 8},
+                                            permissions=["geolocation"], color_scheme="dark" if dark else "light")
+        self.page = self.ctx.new_page(); self.errors = []
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.page.add_init_script("localStorage.setItem('tc_key','test-key')")
+        self.page.route(EXTERNAL, net.handler)
+        self.page.goto(f"http://localhost:{PORT}/index.html"); self.page.wait_for_timeout(2500)
+    def gps(self, lonlat, speed=None):
+        self.ctx.set_geolocation({"latitude": lonlat[1], "longitude": lonlat[0], "accuracy": 8}); self.page.wait_for_timeout(1500)
+    def shot(self, name): self.page.screenshot(path=os.path.join(OUT, name + ".png"))
+    def text(self, sel): return self.page.inner_text(sel)
+    def visible(self, sel): return self.page.is_visible(sel)
+    def route_to_sisters(self):
+        self.page.click("#chips button:nth-child(4)"); self.page.wait_for_timeout(500)
+        self.page.click("#goRoute"); self.page.wait_for_timeout(3000)
+    def close(self): self.browser.close()
+
+def ok(cond, msg):
+    if not cond: raise AssertionError(msg)
+
+# ---------- scenarios ----------
+def boot(pw):
+    net = Net(); a = App(pw, net)
+    ok(a.page.query_selector("#map canvas") or a.page.query_selector(".maplibregl-canvas"), "map canvas missing")
+    ok(not a.errors, f"JS errors: {a.errors}")
+    ok(net.count("odot.state") > 0, "TripCheck was never called")
+    a.page.click('nav button[data-v="vAlerts"]'); a.page.wait_for_timeout(600)
+    ok("crash" in a.text("#vAlerts").lower(), "incident missing from Alerts")
+    a.shot("boot-alerts"); a.close()
+
+def tripcheck_error(pw):
+    net = Net(); net.tc_status = 500; a = App(pw, net)
+    a.page.click('nav button[data-v="vSettings"]'); a.page.wait_for_timeout(300)
+    a.page.click('#dbgBox summary'); a.page.wait_for_timeout(300)
+    ok("500" in a.text("#debug"), "debug box should show the HTTP 500, got: " + a.text("#debug"))
+    ok(not a.errors, f"JS errors: {a.errors}"); a.shot("tripcheck-500"); a.close()
+
+def search(pw):
+    net = Net(); a = App(pw, net)
+    a.page.fill("#q", "ben"); a.page.wait_for_timeout(900)
+    ok(net.count("photon") == 1 and net.count("nominatim") == 0, "typing must use Photon only")
+    ok("Bend" in a.text("#results"), "Photon result not shown")
+    a.page.press("#q", "Enter"); a.page.wait_for_timeout(800)
+    ok(net.count("nominatim") == 1, "Enter should use Nominatim"); a.close()
+
+def route_choices(pw):
+    net = Net(); a = App(pw, net); a.route_to_sisters()
+    ok(a.page.locator(".routes button").count() == 2, "expected two route choices")
+    a.shot("routes"); a.close()
+
+def drive(pw):
+    net = Net(); a = App(pw, net, at=lerp(0.3))
+    a.route_to_sisters()
+    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(1200)
+    ok(a.page.evaluate("document.body.classList.contains('driving')"), "drive mode did not start")
+    a.gps(lerp(0.34)); d1 = a.text("#turnDist")
+    ok(a.visible(".car"), "car marker missing")
+    a.gps(lerp(0.44)); d2 = a.text("#turnDist")
+    ok(d1 != d2, f"distance to next turn did not change ({d1} -> {d2})")
+    ok(a.visible("#hazard") and "ahead" in a.text("#hazard"), "crash-ahead banner missing")
+    a.shot("drive")
+    before = net.count("osrm")
+    for _ in range(4): a.gps([MID[0] + 0.3, MID[1] - 0.3])            # far off the road
+    ok(net.count("osrm") > before, "going off route should ask for a new route")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
+def dark_mode(pw):
+    net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
+
+SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, dark_mode]
+
+if __name__ == "__main__":
+    only = sys.argv[1:]
+    srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "-d", WWW], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
+    failed = 0
+    try:
+        with sync_playwright() as pw:
+            for fn in SCENARIOS:
+                if only and fn.__name__ not in only: continue
+                try: fn(pw); print("PASS", fn.__name__)
+                except Exception as e: failed += 1; print("FAIL", fn.__name__, "-", e); traceback.print_exc(limit=2)
+    finally: srv.kill()
+    sys.exit(1 if failed else 0)

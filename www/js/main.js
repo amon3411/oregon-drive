@@ -34,7 +34,7 @@ function show(view, push = true) {
 }
 // Debug boxes: raw data is only turned into text when the Debug section is open (it can be large).
 const dbg = {};
-function setDebug(id, v, max = 3000) { dbg[id] = [v, max]; if (document.querySelector("details").open) writeDebug(id); }
+function setDebug(id, v, max = 3000) { dbg[id] = [v, max]; if ($("dbgBox").open) writeDebug(id); }
 function writeDebug(id) { const [v, max] = dbg[id]; $(id).textContent = (typeof v === "string" ? v : JSON.stringify(v, null, 1)).slice(0, max); }
 // Location messages clear themselves once a fix arrives.
 let locMsg = false;
@@ -476,7 +476,7 @@ async function boot() {
     onMapClick: lngLat => { if (!state.navOn) setDest(lngLat, "Dropped pin"); }
   });
   // Debug boxes fill in when opened
-  document.querySelector("details").addEventListener("toggle", e => { if (e.target.open) Object.keys(dbg).forEach(writeDebug); });
+  $("dbgBox").addEventListener("toggle", e => { if (e.target.open) Object.keys(dbg).forEach(writeDebug); });
   window.addEventListener("popstate", e => show((e.state && e.state.v) || "map", false));
 
   // Show what we already know instantly, then refresh. Polling pauses while the app is hidden.

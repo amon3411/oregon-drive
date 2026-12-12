@@ -55,11 +55,26 @@ export function instruction(step) {
   }
 }
 
-// TripCheck incidents within `meters` of the route line.
+// Meters from point p to the segment a-b (flat-earth approximation, fine at road scale).
+function distToSegment(p, a, b) {
+  const k = Math.cos(p[1] * Math.PI / 180), ax = a[0] * k, bx = b[0] * k, px = p[0] * k;
+  const dx = bx - ax, dy = b[1] - a[1], L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return haversine(p, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+}
+
+// TripCheck incidents within `meters` of the route line (measured to the line, not just its vertices).
 export function incidentsNearRoute(route, incidents, meters = 500) {
   if (!route) return [];
-  const all = route.geometry.coordinates, pts = all.filter((_, i) => i % 5 === 0).concat([all[all.length - 1]]);
-  return incidents.filter(x => pts.some(p => haversine(p, [x.lon, x.lat]) < meters));
+  const c = route.geometry.coordinates;
+  return incidents.filter(x => {
+    const p = [x.lon, x.lat];
+    for (let i = 0; i < c.length - 1; i++) {
+      if (Math.abs(c[i][1] - p[1]) > 0.02 && Math.abs(c[i + 1][1] - p[1]) > 0.02 && (c[i][1] - p[1]) * (c[i + 1][1] - p[1]) > 0) continue;   // cheap latitude reject
+      if (distToSegment(p, c[i], c[i + 1]) < meters) return true;
+    }
+    return false;
+  });
 }
 
 // Distance in meters from a point to the nearest vertex of the route (OSRM vertices are dense enough for this).
@@ -75,13 +90,13 @@ export function hazardsAhead(route, pos, incidents, maxM = 12000, nearM = 300) {
   const c = route.geometry.coordinates;
   let ui = 0, bd = Infinity;
   for (let i = 0; i < c.length; i++) { const d = haversine(pos, c[i]); if (d < bd) { bd = d; ui = i; } }
-  const cum = [0]; for (let i = ui + 1; i < c.length; i++) cum.push(cum[cum.length - 1] + haversine(c[i - 1], c[i]));
   const out = [];
   for (const x of incidents) {
-    for (let i = ui; i < c.length; i += 3) {
-      const along = cum[i - ui];
-      if (along > maxM) break;
-      if (haversine(c[i], [x.lon, x.lat]) < nearM) { out.push({ inc: x, dist: along }); break; }
+    const p = [x.lon, x.lat]; let along = 0;
+    for (let i = ui; i < c.length - 1 && along <= maxM; i++) {
+      const seg = haversine(c[i], c[i + 1]);
+      if (distToSegment(p, c[i], c[i + 1]) < nearM) { out.push({ inc: x, dist: along + Math.min(seg, haversine(c[i], p)) }); break; }
+      along += seg;
     }
   }
   return out.sort((a, b) => a.dist - b.dist);

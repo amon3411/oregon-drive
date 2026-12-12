@@ -125,3 +125,12 @@ test("snapToRoute puts a nearby fix on the line and measures distance driven", (
   assert.ok(s.along > 3500 && s.along < 4500, "about halfway: " + s.along);
   assert.ok(Math.abs(s.bearing - 90) < 1);
 });
+
+import { hazardsAhead, incidentsNearRoute } from "../www/js/routing.js";
+test("hazards are found on long straight segments with sparse vertices", () => {
+  const route = { geometry: { coordinates: [[-121, 44], [-120.9, 44], [-120.8, 44]] }, distance: 17000 };
+  const inc = [{ id: "a", lon: -120.95, lat: 44.0005, kind: "crash" }, { id: "b", lon: -121.05, lat: 44, kind: "crash" }];
+  assert.equal(incidentsNearRoute(route, inc, 300).length, 1);
+  const h = hazardsAhead(route, [-120.99, 44], inc, 12000, 300);
+  assert.equal(h.length, 1); assert.equal(h[0].inc.id, "a");   // the one behind the car is ignored
+});
