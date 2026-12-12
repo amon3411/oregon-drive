@@ -174,3 +174,8 @@ body.driving #speed{bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 84px)
 #driveBar .eta b{white-space:nowrap;font-size:22px}
 #driveBar .eta span{font-size:13px}
 body.driving #speed{bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 104px)}
+
+.car{width:44px;height:44px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
+.car svg{width:100%;height:100%;display:block}
+body.driving .me{display:none}
+#overview{padding:0 14px;height:44px}

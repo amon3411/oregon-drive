@@ -6,7 +6,7 @@ import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces } from "./search.js";
-import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead } from "./routing.js";
+import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
@@ -281,7 +281,7 @@ function renderRouteSheet() {
 /* ---------- turn-by-turn ---------- */
 function startNav() {
   if (!state.route) return;
-  state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0; follow = true; hazSpoken = {};
+  state.navOn = true; state.stepIdx = 1; spoken = {}; offCount = 0; follow = true; hazSpoken = {}; snapIdx = 0; trimIdx = -1; carPos = null;
   document.body.classList.add("driving");
   setData("routealt");                                   // drive mode shows just the chosen line
   sheet.style.display = "none"; turnEl.style.display = "flex"; $("speed").style.display = "flex";
@@ -293,7 +293,7 @@ function startNav() {
   startLocation();
 }
 function stopNav() {
-  state.navOn = false; turnEl.style.display = "none"; $("hazard").style.display = "none"; $("recenter").style.display = "none"; keepAwake(false);
+  state.navOn = false; cancelAnimationFrame(carAnim); if (carMarker) carMarker.remove(); carPos = null; turnEl.style.display = "none"; $("hazard").style.display = "none"; $("recenter").style.display = "none"; keepAwake(false);
   document.body.classList.remove("driving");
   if (!state.speed || state.speed < 0.5) $("speed").style.display = "none";
   if (map) map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
@@ -311,7 +311,7 @@ async function reroute() {
   try {
     say("Rerouting");
     state.route = await fetchRoute(state.userPos, state.dest.lngLat);
-    state.stepIdx = 1; spoken = {};
+    state.stepIdx = 1; spoken = {}; snapIdx = 0; trimIdx = -1;
     setData("route", { type: "Feature", properties: {}, geometry: state.route.geometry });
   } catch (e) { /* keep the old route and try again later */ }
 }
@@ -327,30 +327,65 @@ function hazardCheck() {
   el.style.display = "flex";
   if (!hazSpoken[h.inc.id] && h.dist < 8000) { hazSpoken[h.inc.id] = 1; say(`${label} ahead in ${fmtDist(h.dist)}`); }
 }
+// The car: a Google-style blue arrow that glides between fixes and points along the road.
+let carMarker, carAnim, carPos = null, carBrg = 0, snapIdx = 0, trimIdx = -1;
+function ensureCar() {
+  if (carMarker) return;
+  const el = document.createElement("div"); el.className = "car";
+  el.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#fff" stroke="#0b57d0" stroke-width="2.5"/><path d="M24 9 36 36 24 30 12 36Z" fill="#0b57d0"/></svg>';
+  carMarker = new maplibregl.Marker({ element: el, rotationAlignment: "map", pitchAlignment: "viewport" });
+}
+function moveCar(to, brg) {
+  ensureCar(); if (!carMarker._map) carMarker.setLngLat(to).addTo(map);
+  cancelAnimationFrame(carAnim);
+  const from = carPos || to, b0 = carBrg, db = ((brg - b0 + 540) % 360) - 180, t0 = performance.now();
+  const tick = now => {
+    const k = Math.min(1, (now - t0) / 900);
+    carPos = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k]; carBrg = (b0 + db * k + 360) % 360;
+    carMarker.setLngLat(carPos).setRotation(carBrg);
+    if (k < 1) carAnim = requestAnimationFrame(tick);
+  };
+  carAnim = requestAnimationFrame(tick);
+}
+function stepEnds(rt) {
+  if (rt._ends) return rt._ends;
+  let s = 0; rt._ends = rt.legs[0].steps.map(x => (s += x.distance)); return rt._ends;
+}
 function navUpdate() {
   if (!state.navOn || !state.userPos) return;
-  // More than ~150 m from the route for 4 fixes in a row: ask for a new route (at most every 15 s).
-  if (distToRoute(state.route, state.userPos) > 150) { if (++offCount >= 4 && Date.now() - lastReroute > 15000) { reroute(); return; } } else offCount = 0;
-  const steps = state.route.legs[0].steps;
-  while (state.stepIdx < steps.length - 1 && haversine(state.userPos, steps[state.stepIdx].maneuver.location) < 30) state.stepIdx++;
+  const rt = state.route, sn = snapToRoute(rt, state.userPos, snapIdx);
+  if (!sn) return;
+  // More than ~100 m off the line for 3 fixes in a row: ask for a new route (at most every 15 s).
+  const on = sn.dist <= 100;
+  if (!on) { if (++offCount >= 3 && Date.now() - lastReroute > 15000) { reroute(); return; } } else { offCount = 0; snapIdx = sn.idx; }
+  const pos = on ? sn.point : state.userPos;
+  const gps = (state.speed || 0) > 2.5 && typeof state.heading === "number" && isFinite(state.heading);
+  const brg = on ? sn.bearing : gps ? state.heading : carBrg;
+  moveCar(pos, brg);
+  // Draw only the road still ahead.
+  if (on && sn.idx !== trimIdx) {
+    trimIdx = sn.idx;
+    setData("route", { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [sn.point, ...rt.geometry.coordinates.slice(sn.idx + 1)] } });
+  }
+  // Maneuver distance measured along the road, not as the crow flies.
+  const steps = rt.legs[0].steps, ends = stepEnds(rt);
+  while (state.stepIdx < steps.length - 1 && ends[state.stepIdx - 1] - sn.along < 15) state.stepIdx++;
   const s = steps[state.stepIdx]; if (!s) return;
-  const d = haversine(state.userPos, s.maneuver.location);
+  const d = Math.max(0, ends[state.stepIdx - 1] - sn.along);
   $("turnDist").textContent = fmtDist(d); $("turnTxt").textContent = instruction(s);
   $("turnIc").style.transform = `rotate(${arrowDeg(s.maneuver)}deg)`;
   const nx = steps[state.stepIdx + 1];
   $("turnThen").textContent = nx && nx.maneuver.type !== "arrive" && s.distance < 600 ? "Then " + instruction(nx).toLowerCase() : "";
-  let rem = d; for (let k = state.stepIdx; k < steps.length; k++) rem += steps[k].distance;
-  updateDriveBar(rem);
-  // Spoken prompts: far (about 0.5 mi), near (about 300 ft) and at the turn.
+  updateDriveBar(Math.max(0, rt.distance - sn.along));
   const stage = d < 60 ? 3 : d < 150 ? 2 : d < 800 ? 1 : 0, key = state.stepIdx + ":" + stage;
   if (stage && !spoken[key] && !(stage === 1 && s.distance < 300)) { spoken[key] = 1; say(stage === 3 ? instruction(s) : `In ${fmtDist(d)}, ${instruction(s)}`); }
   if (s.maneuver.type === "arrive" && d < 40) { say("You have arrived"); stopNav(); return; }
   hazardCheck();
-  // Follow the car: heading up while moving, tilted, zoomed out a little at highway speed.
-  const v = state.speed || 0, moving = v > 1.5 && typeof state.heading === "number" && isFinite(state.heading);
+  // Camera: behind the car, looking down the road, car in the lower third.
   if (!follow) return;
-  map.easeTo({ center: state.userPos, zoom: v > 25 ? 14.5 : v > 12 ? 15.5 : 16.5, pitch: 45, bearing: moving ? state.heading : map.getBearing(),
-    padding: { top: 180, bottom: 120, left: 0, right: 0 }, duration: 900 });
+  const v = state.speed || 0;
+  map.easeTo({ center: pos, zoom: v > 25 ? 14.8 : v > 12 ? 15.8 : 16.8, pitch: 55, bearing: brg,
+    padding: { top: 300, bottom: 40, left: 0, right: 0 }, duration: 900, easing: t => t });
 }
 
 /* ---------- location ---------- */
@@ -416,6 +451,11 @@ async function boot() {
   const muteUi = () => { $("dbMute").classList.toggle("off", !voiceOn); $("dbMute").innerHTML = `<svg class="ic"><use href="#i-${voiceOn ? "vol" : "mute"}"/></svg>`; };
   muteUi();
   $("dbMute").onclick = () => { voiceOn = !voiceOn; store.set("voice", voiceOn ? "on" : "off"); if (!voiceOn) { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } } muteUi(); };
+  $("overview").onclick = () => {
+    if (!state.route) return; follow = false; $("recenter").style.display = "flex";
+    const cs = state.route.geometry.coordinates, bb = cs.reduce((b, c) => [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])], [180, 90, -180, -90]);
+    map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: { top: 200, bottom: 200, left: 40, right: 40 }, pitch: 0, bearing: 0, duration: 700 });
+  };
   $("recenter").onclick = () => { follow = true; $("recenter").style.display = "none"; navUpdate(); };
   $("turnEnd").onclick = $("dbExit").onclick = () => { stopNav(); sheet.style.display = "block"; };
 

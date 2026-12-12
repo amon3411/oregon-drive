@@ -45,7 +45,7 @@ export function instruction(step) {
   const m = step.maneuver, onto = step.name ? ` onto ${step.name}` : "", mod = m.modifier || "";
   switch (m.type) {
     case "depart": return `Head ${step.name ? "on " + step.name : "out"}`;
-    case "arrive": return "You have arrived";
+    case "arrive": return "Arrive at your destination";
     case "roundabout": case "rotary": return `Enter the roundabout and take exit ${m.exit || ""}${onto}`;
     case "continue": return `Continue ${mod || "straight"}${onto}`;
     case "merge": return `Merge ${mod}${onto}`;
@@ -85,4 +85,45 @@ export function hazardsAhead(route, pos, incidents, maxM = 12000, nearM = 300) {
     }
   }
   return out.sort((a, b) => a.dist - b.dist);
+}
+
+// ---- snapping the GPS fix onto the route line ----
+function cumulative(route) {
+  if (route._cum) return route._cum;
+  const c = route.geometry.coordinates, cum = [0];
+  for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + haversine(c[i - 1], c[i]));
+  route._cum = cum; route._scale = route.distance / Math.max(cum[cum.length - 1], 1);
+  return cum;
+}
+export function bearingDeg(a, b) {
+  const t = Math.PI / 180, dl = (b[0] - a[0]) * t, y = Math.sin(dl) * Math.cos(b[1] * t),
+    x = Math.cos(a[1] * t) * Math.sin(b[1] * t) - Math.sin(a[1] * t) * Math.cos(b[1] * t) * Math.cos(dl);
+  return (Math.atan2(y, x) / t + 360) % 360;
+}
+// Nearest point on the route line. Searches ahead of the last known segment first (so loops and
+// out-and-backs don't snap to the wrong pass); falls back to the whole line.
+// Returns { point, idx, along (m driven, matched to route.distance), dist (m off the line), bearing (road direction) }.
+export function snapToRoute(route, pos, hint = 0) {
+  const c = route.geometry.coordinates, cum = cumulative(route), k = Math.cos(pos[1] * Math.PI / 180);
+  const best = (from, to) => {
+    let b = null;
+    for (let i = Math.max(0, from); i < Math.min(c.length - 1, to); i++) {
+      const ax = c[i][0] * k, ay = c[i][1], bx = c[i + 1][0] * k, by = c[i + 1][1], px = pos[0] * k, py = pos[1];
+      const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+      const pt = [c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t];
+      const d = haversine(pos, pt);
+      if (!b || d < b.dist) b = { point: pt, idx: i, t, dist: d };
+    }
+    return b;
+  };
+  let b = best(hint - 3, hint + 250);
+  if (!b || b.dist > 80) { const g = best(0, c.length - 1); if (g && (!b || g.dist < b.dist - 30)) b = g; }
+  if (!b) return null;
+  const seg = haversine(c[b.idx], c[b.idx + 1]);
+  b.along = (cum[b.idx] + seg * b.t) * route._scale;
+  // direction of the road a little ahead of the car, smoother than a single short segment
+  const ahead = c[Math.min(c.length - 1, b.idx + 4)];
+  b.bearing = bearingDeg(b.point, ahead === b.point ? c[c.length - 1] : ahead);
+  return b;
 }

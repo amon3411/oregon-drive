@@ -114,3 +114,14 @@ test("pickLimit prefers the road you are on, else the biggest road", () => {
   const els = [{ tags: { highway: "residential", maxspeed: "25 mph", name: "Side St" } }, { tags: { highway: "primary", maxspeed: "55 mph", name: "US 20" } }];
   assert.equal(pickLimit(els, "Side St"), 25); assert.equal(pickLimit(els, ""), 55); assert.equal(pickLimit([], ""), null);
 });
+
+import { snapToRoute } from "../www/js/routing.js";
+test("snapToRoute puts a nearby fix on the line and measures distance driven", () => {
+  const coords = []; for (let i = 0; i <= 20; i++) coords.push([-121 + i * 0.005, 44]);
+  const route = { geometry: { coordinates: coords }, distance: 8000 };
+  const s = snapToRoute(route, [-120.95, 44.0004], 0);
+  assert.ok(s.dist < 60);
+  assert.ok(Math.abs(s.point[1] - 44) < 1e-9);
+  assert.ok(s.along > 3500 && s.along < 4500, "about halfway: " + s.along);
+  assert.ok(Math.abs(s.bearing - 90) < 1);
+});
