@@ -162,7 +162,6 @@ test("nearby results carry distance, address and 24-hour flag", () => {
 });
 
 import { REGION } from "../www/js/config.js";
-import { inRegion } from "../www/js/util.js";
 test("service area covers Bend, Eugene, Corvallis and Newport", () => {
   for (const [n, lon, lat] of [["Bend", -121.3153, 44.0582], ["Eugene", -123.0868, 44.0521], ["Springfield", -123.0220, 44.0462], ["Corvallis", -123.262, 44.5646], ["Newport", -124.0535, 44.6368]])
     assert.ok(inRegion(lon, lat), n + " should be inside " + REGION.name);
