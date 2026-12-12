@@ -190,3 +190,19 @@ body.driving .me{display:none}
 body.driving #poiPanel{display:none!important}
 #results [data-i]{display:flex;justify-content:space-between;gap:10px;align-items:center}
 #results small{color:var(--dim);flex:none}
+
+/* Google-style search: category chips, nearby results, search-this-area */
+#chips button.on{background:var(--acc);color:var(--on-acc)}
+#areaBtn{position:absolute;left:50%;transform:translateX(-50%);top:calc(118px + env(safe-area-inset-top));z-index:9;display:none;height:36px;padding:0 16px;border-radius:18px;background:var(--surface);color:var(--acc);box-shadow:var(--shadow);font-weight:500}
+#results .catrow{color:var(--acc)}
+#results .catrow span{display:flex;align-items:center;gap:8px}
+.phead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.phead .fab{position:static;width:36px;height:36px;box-shadow:none;background:var(--acc-weak)}
+.pfilters{display:flex;align-items:center;gap:10px;margin:10px 0 4px}
+.pfilters button{height:32px;padding:0 14px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--dim);font-size:13px}
+.pfilters button.on{background:var(--acc-weak);color:var(--acc);border-color:transparent}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.pt{min-width:0}.pn{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps{font-size:13px;color:var(--dim);margin-top:2px}.ps .ok{color:var(--green)}
+.btn.sm{height:36px;padding:0 14px;flex:none}
+body.driving #areaBtn{display:none!important}

@@ -2,6 +2,7 @@
 // fuel, EV chargers, rest areas and railroad crossings. One request for the whole service area, cached for a week.
 import { REGION } from "./config.js";
 import { fetchJson, cacheGet, cacheSet } from "./net.js";
+import { haversine } from "./util.js";
 
 const ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
 export const POI_KINDS = {
@@ -61,3 +62,49 @@ export const poiGeoJson = (list, kinds) => ({
   type: "FeatureCollection",
   features: list.filter(p => kinds.includes(p.kind)).map(p => ({ type: "Feature", properties: { id: p.id, kind: p.kind, name: p.name, label: POI_KINDS[p.kind].label }, geometry: { type: "Point", coordinates: [p.lon, p.lat] } }))
 });
+
+// ---- Google-style "search nearby" categories (Overpass, around a point, nearest first) ----
+export const CATEGORIES = [
+  { id: "food",    label: "Restaurants", title: "Restaurants", sel: '["amenity"~"^(restaurant|fast_food)$"]' },
+  { id: "gas",     label: "Gas",         title: "Gas stations", sel: '["amenity"="fuel"]' },
+  { id: "coffee",  label: "Coffee",      title: "Coffee shops", sel: '["amenity"="cafe"]' },
+  { id: "grocery", label: "Groceries",   title: "Grocery stores", sel: '["shop"~"^(supermarket|convenience)$"]' },
+  { id: "hotel",   label: "Hotels",      title: "Hotels", sel: '["tourism"~"^(hotel|motel)$"]' },
+  { id: "ev",      label: "EV charging", title: "EV charging", sel: '["amenity"="charging_station"]' },
+  { id: "pharm",   label: "Pharmacies",  title: "Pharmacies", sel: '["amenity"="pharmacy"]' },
+  { id: "rest",    label: "Rest areas",  title: "Rest areas and restrooms", sel: '["highway"~"^(rest_area|services)$"]' },
+  { id: "er",      label: "Hospitals",   title: "Hospitals", sel: '["amenity"="hospital"]' },
+  { id: "atm",     label: "ATMs",        title: "ATMs and banks", sel: '["amenity"~"^(atm|bank)$"]' }
+];
+export const nearbyQuery = (cat, [lon, lat], radius) =>
+  `[out:json][timeout:25];nwr${cat.sel}(around:${radius},${lat},${lon});out center tags 120;`;
+
+// One Overpass element -> a result row, or null (no usable position).
+export function parseNearby(el, from) {
+  const t = el.tags || {}, lon = el.lon ?? (el.center && el.center.lon), lat = el.lat ?? (el.center && el.center.lat);
+  if (typeof lon !== "number" || typeof lat !== "number") return null;
+  const street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+  const name = t.name || t.brand || t.operator || "";
+  if (!name) return null;
+  const hours = t.opening_hours || "";
+  return { id: el.type[0] + el.id, name, lngLat: [lon, lat], dist: haversine(from, [lon, lat]),
+    addr: [street, t["addr:city"]].filter(Boolean).join(", "), open24: hours === "24/7", hours };
+}
+const nmemo = new Map();
+export async function searchNearby(cat, center, signal) {
+  const key = cat.id + "@" + center.map(x => x.toFixed(2)).join(",");
+  if (nmemo.has(key)) return nmemo.get(key);
+  let err;
+  for (const radius of [12000, 40000]) {                // widen once if the first ring is nearly empty
+    for (const ep of ENDPOINTS) {
+      try {
+        const j = await fetchJson(`${ep}?data=${encodeURIComponent(nearbyQuery(cat, center, radius))}`, { timeout: 30000, signal });
+        const rows = ((j && j.elements) || []).map(e => parseNearby(e, center)).filter(Boolean).sort((a, b) => a.dist - b.dist);
+        if (rows.length >= 5 || radius === 40000) { const out = rows.slice(0, 30); nmemo.set(key, out); return out; }
+        break;
+      } catch (e) { err = e; if (e.name === "AbortError") throw e; }
+    }
+  }
+  if (err) throw err;
+  return [];
+}

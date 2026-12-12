@@ -5,13 +5,13 @@ import { loadIncidents, loadCameras, KINDS } from "./tripcheck.js";
 import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
-import { searchPlaces } from "./search.js";
+import { searchPlaces, categoryTag } from "./search.js";
 import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
 import { speedLimitAt } from "./speedlimit.js";
-import { loadPois, poiGeoJson, POI_KINDS } from "./poi.js";
+import { loadPois, poiGeoJson, POI_KINDS, CATEGORIES, searchNearby } from "./poi.js";
 import { parseApiFile, saveApiDef, clearApiDef, getApiDef } from "./apidef.js";
 import { loadRwis, loadDms, loadReports, describeRwis, describeReport } from "./roadwx.js";
 
@@ -49,6 +49,49 @@ function arrowDeg(m) {
   return { "uturn": 180, "sharp right": 135, "right": 90, "slight right": 45, "straight": 0, "slight left": -45, "left": -90, "sharp left": -135 }[mod] || 0;
 }
 let follow = true;
+// Recent searches (shown when the search box is tapped, like Google Maps).
+const recents = () => { try { return JSON.parse(store.get("recent")) || []; } catch (e) { return []; } };
+function addRecent(lngLat, name) {
+  const list = recents().filter(r => r.name !== name); list.unshift({ name, lngLat });
+  store.set("recent", JSON.stringify(list.slice(0, 6)));
+}
+// "Search nearby" by category: chips under the search bar, a result list in the bottom sheet, red pins on the map.
+let cat = null, catRows = [], only24 = false, catCenter = null, catCtl;
+function catList() { return only24 ? catRows.filter(r => r.open24) : catRows; }
+function showFound() {
+  const list = catList();
+  setData("found", { type: "FeatureCollection", features: list.map((r, i) => ({ type: "Feature", properties: { i }, geometry: { type: "Point", coordinates: r.lngLat } })) });
+}
+function renderCat(loading, err) {
+  const list = catList();
+  const rows = list.map((r, i) => `<div class="prow" data-i="${i}"><div class="pt"><div class="pn">${esc(r.name)}</div>
+    <div class="ps">${miles(r.dist).toFixed(r.dist < 16000 ? 1 : 0)} mi${r.addr ? " · " + esc(r.addr) : ""}${r.open24 ? ` · <span class="ok">Open 24 hours</span>` : ""}</div></div>
+    <button class="btn primary sm" data-go="${i}">${icon("nav", "sm")}Go</button></div>`).join("");
+  sheet.style.display = "block";
+  sheet.innerHTML = `<div class="handle"></div><div class="phead"><div class="title">${esc(cat.title)}</div><button class="fab on" id="catClose" aria-label="Close">${icon("close")}</button></div>
+    <div class="pfilters"><button id="f24" class="${only24 ? "on" : ""}">Open 24 hours</button><span class="dim small">Nearest first</span></div>
+    <div class="plist">${loading ? `<div class="dim">Searching…</div>` : err ? `<div class="dim">${esc(err)}</div>` : rows || `<div class="dim">Nothing found near here. Try moving the map.</div>`}</div>`;
+  $("catClose").onclick = closeCat;
+  $("f24").onclick = () => { only24 = !only24; showFound(); renderCat(); };
+  sheet.querySelectorAll(".prow").forEach(n => n.onclick = () => pickFound(+n.dataset.i));
+  sheet.querySelectorAll("[data-go]").forEach(b => b.onclick = e => { e.stopPropagation(); pickFound(+b.dataset.go); });
+}
+function pickFound(i) { const r = catList()[i]; if (!r) return; const keep = cat; setData("found"); cat = null; $("areaBtn").style.display = "none"; setDest(r.lngLat, r.name + (r.addr ? ", " + r.addr : "")); state.lastCat = keep; }
+function closeCat() { cat = null; catRows = []; setData("found"); sheet.style.display = "none"; $("areaBtn").style.display = "none"; document.querySelectorAll("#chips button").forEach(b => b.classList.remove("on")); }
+async function runCat(c, here) {
+  cat = c; only24 = false; results.style.display = "none"; $("q").blur();
+  const ctr = here || (map ? [map.getCenter().lng, map.getCenter().lat] : state.userPos || REGION.center);
+  catCenter = ctr; $("areaBtn").style.display = "none";
+  document.querySelectorAll("#chips button").forEach(b => b.classList.toggle("on", b.dataset.c === c.id));
+  renderCat(true);
+  if (catCtl) catCtl.abort(); catCtl = new AbortController();
+  try { catRows = await searchNearby(c, ctr, catCtl.signal); }
+  catch (e) { if (e.name === "AbortError") return; catRows = []; renderCat(false, "Couldn't search right now (" + (e.message || e) + ")."); return; }
+  if (cat !== c) return;
+  showFound(); renderCat();
+  const pts = catList().slice(0, 8).map(r => r.lngLat).concat([ctr]);
+  if (pts.length > 1 && map) { const b = pts.reduce((a, p) => [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.max(a[2], p[0]), Math.max(a[3], p[1])], [180, 90, -180, -90]); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 150, bottom: 330, left: 40, right: 40 }, maxZoom: 15, duration: 600 }); }
+}
 // Cameras and places (OpenStreetMap). Which kinds are shown is remembered; camera kinds also drive spoken warnings.
 let pois = [];
 const DEFAULT_KINDS = ["alpr", "speed", "red"];
@@ -208,7 +251,7 @@ function renderAlerts() {
 
 /* ---------- destination and route ---------- */
 function setDest(lngLat, name) {
-  state.dest = { lngLat, name };
+  state.dest = { lngLat, name }; addRecent(lngLat, name);
   setData("dest", point(lngLat));
   const [first, ...rest] = name.split(",");
   sheet.style.display = "block";
@@ -445,8 +488,11 @@ async function runSearch(submit) {
   searchCtl = new AbortController();
   try {
     const found = await searchPlaces(q.value, searchCtl.signal, { submit, near: state.userPos || (map ? [map.getCenter().lng, map.getCenter().lat] : null) });
-    results.innerHTML = found.map((p, i) => `<div data-i="${i}"><span>${esc(p.name)}</span><small>${miles(p.dist).toFixed(p.dist < 16000 ? 1 : 0)} mi</small></div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
+    const t = q.value.trim().toLowerCase(), TAGID = { "amenity:fuel": "gas", "amenity:cafe": "coffee", "amenity:restaurant": "food", "amenity:fast_food": "food", "shop:supermarket": "grocery", "amenity:pharmacy": "pharm", "amenity:hospital": "er", "amenity:charging_station": "ev", "highway:rest_area": "rest", "tourism:hotel": "hotel", "amenity:bank": "atm" };
+    const cm = !submit && t.length >= 3 ? CATEGORIES.find(c => TAGID[categoryTag(t)] === c.id || [c.label, c.title].some(w => w.toLowerCase().startsWith(t))) : null;
+    results.innerHTML = (cm ? `<div data-cat="${cm.id}" class="catrow"><span>${icon("pin", "sm")} Search nearby: ${esc(cm.title)}</span><small>Nearest first</small></div>` : "") + found.map((p, i) => `<div data-i="${i}"><span>${esc(p.name)}</span><small>${miles(p.dist).toFixed(p.dist < 16000 ? 1 : 0)} mi</small></div>`).join("") || `<div class="dim">Nothing found in ${esc(REGION.name)}</div>`;
     results.style.display = "block";
+    results.querySelectorAll("[data-cat]").forEach(n => n.onclick = () => { const c = CATEGORIES.find(x => x.id === n.dataset.cat); q.value = ""; runCat(c); });
     results.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
       const p = found[+n.dataset.i]; results.style.display = "none"; q.value = p.name.split(",")[0];
       setDest(p.lngLat, p.name);
@@ -454,6 +500,13 @@ async function runSearch(submit) {
   } catch (e) { if (e.name !== "AbortError") { results.innerHTML = "<div class='dim'>Search failed. Press Enter to try again.</div>"; results.style.display = "block"; } }
 }
 q.addEventListener("keydown", e => { if (e.key === "Enter" && q.value.trim().length >= 2) { clearTimeout(timer); q.blur(); runSearch(true); } });
+q.addEventListener("focus", () => {
+  if (q.value.trim()) return;
+  const rec = recents(), seen = new Set(rec.map(r => r.name)), rows = [...rec.map(r => ({ ...r, tag: "Recent" })), ...QUICK.filter(p => !seen.has(p.name)).map(p => ({ ...p, tag: "Saved" }))];
+  results.innerHTML = rows.map((r, i) => `<div data-r="${i}"><span>${esc(r.name)}</span><small>${r.tag}</small></div>`).join("");
+  results.style.display = "block";
+  results.querySelectorAll("[data-r]").forEach(n => n.onclick = () => { const r = rows[+n.dataset.r]; results.style.display = "none"; q.value = r.name.split(",")[0]; q.blur(); setDest(r.lngLat, r.name); });
+});
 q.addEventListener("input", () => {
   clearTimeout(timer);
   if (q.value.trim().length < 2) { results.style.display = "none"; return; }
@@ -462,8 +515,10 @@ q.addEventListener("input", () => {
 
 /* ---------- boot ---------- */
 async function boot() {
-  $("chips").innerHTML = QUICK.map((p, i) => `<button data-i="${i}">${esc(p.name)}</button>`).join("");
-  $("chips").querySelectorAll("button").forEach(b => b.onclick = () => { const p = QUICK[+b.dataset.i]; q.value = p.name; results.style.display = "none"; setDest(p.lngLat, p.name); });
+  $("chips").innerHTML = CATEGORIES.map(c => `<button data-c="${c.id}">${esc(c.label)}</button>`).join("");
+  $("chips").querySelectorAll("button").forEach(b => b.onclick = () => { const c = CATEGORIES.find(x => x.id === b.dataset.c); if (cat && cat.id === c.id) closeCat(); else runCat(c); });
+  // "Search this area": appears when you pan the map while a category is open.
+  $("areaBtn").onclick = () => runCat(cat, [map.getCenter().lng, map.getCenter().lat]);
 
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
@@ -486,6 +541,7 @@ async function boot() {
   const mapReady = createMap({
     onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
       .setHTML(`<b>${esc(p.title)}</b><div class="dim small">${esc(p.detail)}</div>`).addTo(map),
+    onFoundClick: i => { if (cat) pickFound(i); },
     onPoiClick: (p, lngLat) => {
       const pop = new maplibregl.Popup().setLngLat(lngLat)
         .setHTML(`<b>${esc(p.name || p.label)}</b><div class="dim small">${esc(p.label)}</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
@@ -518,6 +574,7 @@ async function boot() {
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
   await mapReady;
+  map.on("dragend", () => { if (cat && catCenter && haversine(catCenter, [map.getCenter().lng, map.getCenter().lat]) > 1500) $("areaBtn").style.display = "block"; });
   map.on("dragstart", ev => { if (state.navOn && ev.originalEvent) { follow = false; $("recenter").style.display = "flex"; } });
   setData("inc", incidentsGeoJson(state.incidents)); setData("cam", camerasGeoJson(state.cameras));
   showPois();

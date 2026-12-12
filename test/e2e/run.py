@@ -44,6 +44,11 @@ class Net:
                 return r.fulfill(json={"elements": [
                     {"type": "node", "id": 9, "lon": p[0], "lat": p[1], "tags": {"highway": "speed_camera", "maxspeed": "45"}},
                     {"type": "node", "id": 10, "lon": A[0] + 0.01, "lat": A[1], "tags": {"amenity": "fuel", "name": "Test Gas"}}]})
+            if "maxspeed" in u: return r.fulfill(json={"elements": []})
+            if "around" in u:
+                return r.fulfill(json={"elements": [
+                    {"type": "node", "id": 20, "lon": A[0] + 0.01, "lat": A[1], "tags": {"amenity": "fuel", "name": "Test Gas", "opening_hours": "24/7", "addr:street": "Main St", "addr:housenumber": "10"}},
+                    {"type": "node", "id": 21, "lon": A[0] + 0.05, "lat": A[1], "tags": {"amenity": "fuel", "name": "Far Gas"}}]})
             return r.fulfill(json={"elements": []})
         if "photon" in u: return r.fulfill(json=self.photon)
         if "nominatim" in u: return r.fulfill(json=NOMI)
@@ -70,7 +75,8 @@ class App:
     def text(self, sel): return self.page.inner_text(sel)
     def visible(self, sel): return self.page.is_visible(sel)
     def route_to_sisters(self):
-        self.page.click("#chips button:nth-child(4)"); self.page.wait_for_timeout(500)
+        self.page.click("#q"); self.page.wait_for_timeout(300)
+        self.page.click('#results [data-r]:has-text("Santiam Pass")'); self.page.wait_for_timeout(500)
         self.page.click("#goRoute"); self.page.wait_for_timeout(3000)
     def close(self): self.browser.close()
 
@@ -150,10 +156,28 @@ def brand_search(pw):
     ok("Bend" in first and "mi" in first, "nearest McDonald's should come first with a distance, got: " + first)
     a.shot("brand-search"); a.close()
 
+def nearby_category(pw):
+    net = Net(); a = App(pw, net)
+    a.page.click('#chips button[data-c="gas"]'); a.page.wait_for_timeout(1500)
+    ok(a.page.locator(".prow").count() >= 1, "category results missing")
+    ok("Test Gas" in a.text(".plist") and "mi" in a.text(".plist"), "expected a nearest-first gas row with distance")
+    a.shot("nearby-gas")
+    a.page.locator(".prow").first.click(); a.page.wait_for_timeout(600)
+    ok(a.visible("#goRoute"), "picking a result should open Directions")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
+def recents_and_category_suggestion(pw):
+    net = Net(); a = App(pw, net)
+    a.page.click("#q"); a.page.wait_for_timeout(300)
+    ok("Santiam Pass" in a.text("#results"), "saved places should list on focus")
+    a.page.fill("#q", "gas"); a.page.wait_for_timeout(900)
+    ok("Search nearby" in a.text("#results"), "typing 'gas' should suggest a nearby search")
+    a.shot("search-suggest"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, dark_mode]
+SCENARIOS = [boot, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

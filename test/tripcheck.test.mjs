@@ -152,3 +152,11 @@ test("category words map to OSM tags, brands do not", () => {
   assert.equal(categoryTag("McDonald's"), "");
   assert.equal(categoryTag("Safeway"), "");
 });
+
+import { parseNearby, nearbyQuery, CATEGORIES } from "../www/js/poi.js";
+test("nearby results carry distance, address and 24-hour flag", () => {
+  const r = parseNearby({ type: "node", id: 7, lon: -121.31, lat: 44.06, tags: { name: "Shell", "addr:housenumber": "10", "addr:street": "Main St", "addr:city": "Bend", opening_hours: "24/7" } }, [-121.3, 44.05]);
+  assert.equal(r.name, "Shell"); assert.equal(r.addr, "10 Main St, Bend"); assert.equal(r.open24, true); assert.ok(r.dist > 500 && r.dist < 2000);
+  assert.equal(parseNearby({ type: "node", id: 8, lon: 1, lat: 1, tags: {} }, [0, 0]), null);   // unnamed: skipped
+  assert.match(nearbyQuery(CATEGORIES.find(c => c.id === "gas"), [-121.3, 44.05], 12000), /around:12000,44.05,-121.3/);
+});
