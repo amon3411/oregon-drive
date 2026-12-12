@@ -11,11 +11,24 @@ export async function fetchRoute(from, to) {
 }
 
 // Up to 3 alternatives in one request. The public demo may return fewer.
-export async function fetchRoutes(from, to) {
-  const url = `${OSRM_URL}${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=true&alternatives=3`;
+export async function fetchRoutes(from, to, stops = []) {
+  const pts = [from, ...stops, to].map(c => `${c[0]},${c[1]}`).join(";");
+  const url = `${OSRM_URL}${pts}?overview=full&geometries=geojson&steps=true&alternatives=${stops.length ? 0 : 3}`;
   const j = await fetchJson(url, { timeout: 25000 });
   if (!j.routes || !j.routes.length) throw new Error("No route found");
-  return j.routes;
+  return j.routes.map(mergeLegs);
+}
+
+// A trip with stops comes back as one leg per stop. Join them into a single leg of steps so navigation works unchanged;
+// the "arrive" step at each stop is kept as a "waypoint" so the turn card can say you have reached the stop.
+export function mergeLegs(route) {
+  if (!route.legs || route.legs.length < 2) return route;
+  const last = route.legs.length - 1, steps = [];
+  route.legs.forEach((leg, k) => leg.steps.forEach(st => {
+    if (st.maneuver.type === "arrive" && k < last) steps.push({ ...st, maneuver: { ...st.maneuver, type: "waypoint" }, stop: k + 1 });
+    else if (!(st.maneuver.type === "depart" && k > 0 && st.distance === 0)) steps.push(st);
+  }));
+  return { ...route, legs: [{ ...route.legs[0], steps, distance: route.distance, duration: route.duration }] };
 }
 
 // "Smart" score: drive time in minutes plus an allowance for what live data says is on the way.
@@ -46,6 +59,7 @@ export function instruction(step) {
   switch (m.type) {
     case "depart": return `Head ${step.name ? "on " + step.name : "out"}`;
     case "arrive": return "Arrive at your destination";
+    case "waypoint": return `Arrive at stop ${step.stop || ""}`.trim();
     case "roundabout": case "rotary": return `Enter the roundabout and take exit ${m.exit || ""}${onto}`;
     case "continue": return `Continue ${mod || "straight"}${onto}`;
     case "merge": return `Merge ${mod}${onto}`;

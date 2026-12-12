@@ -302,14 +302,22 @@ function toast(t) {
   el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 2600);
 }
 function drawSaved() { setData("saved", MP.mapPoints(MP.load(store))); }
+function drawDest() {
+  const pts = [...(state.stops || []), state.dest].filter(Boolean).map(x => x.lngLat);
+  setData("dest", pts.length ? { type: "FeatureCollection", features: pts.map(c => point(c)) } : null);
+}
 function setDest(lngLat, name) {
+  if (state.pickFor === "stop" && state.dest) {          // adding a stop to the trip
+    state.pickFor = null; q.placeholder = "Search here"; q.value = "";
+    state.stops = [...(state.stops || []), { lngLat, name }].slice(0, 8); drawDest(); getRoute(); return;
+  }
   if (state.pickFor) {                                  // choosing a Home / Work address from search
     const slot = state.pickFor; state.pickFor = null; q.placeholder = "Search here";
     MP.setSlot(store, slot, name, lngLat); drawSaved(); map.flyTo({ center: lngLat, zoom: 13 });
     toast(`${slot === "home" ? "Home" : "Work"} set to ${name.split(",")[0]}`); return;
   }
-  state.dest = { lngLat, name }; addRecent(lngLat, name);
-  setData("dest", point(lngLat));
+  state.dest = { lngLat, name }; state.stops = []; addRecent(lngLat, name);
+  drawDest();
   const [first, ...rest] = name.split(",");
   sheet.style.display = "block";
   sheet.innerHTML = `<div class="handle"></div><div class="title">${esc(first)}</div>${rest.length ? `<div class="sub">${esc(rest.slice(0, 3).join(","))}</div>` : ""}
@@ -335,7 +343,7 @@ function setDest(lngLat, name) {
 
 function clearAll() {
   stopNav(); state.dest = null; state.route = null; sheet.style.display = "none"; $("q").value = "";
-  setData("dest"); setData("route"); setData("routealt"); state.routes = null;
+  state.pickFor = null; q.placeholder = "Search here"; state.stops = []; setData("dest"); setData("route"); setData("routealt"); state.routes = null;
 }
 
 async function getOrigin() {
@@ -352,7 +360,7 @@ async function getRoute() {
   const from = await getOrigin();
   try {
     state.from = from;
-    state.routes = rankRoutes(await fetchRoutes(from, state.dest.lngLat), routeCtx());
+    state.routes = rankRoutes(await fetchRoutes(from, state.dest.lngLat, (state.stops || []).map(x => x.lngLat)), routeCtx());
     selectRoute(0, true);
   } catch (e) {
     sheet.innerHTML = `<div class="handle"></div><div class="sub">${esc(e.message)}</div><div class="actions"><button class="btn" id="clear">Clear</button></div>`;
@@ -395,10 +403,13 @@ function renderRouteSheet() {
       : `Recommended: about ${Math.round(quick.penaltyMin - x.penaltyMin)} min less expected delay and risk than the quickest route, for ${extra} min more driving.`) : "";
   sheet.innerHTML = `<div class="handle"></div>
     ${list.length > 1 ? `<div class="routes">${list.map((y, k) => `<button data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span></button>`).join("")}</div>` : ""}
-    <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi)</span></div>
+    <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi) · arrive ${new Date(Date.now() + r.duration * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span></div>
     <div class="sub">${routeLabel(x, i)}${viaOf(r) ? " via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
     <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}
-    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="clear">Clear</button></div>`;
+    ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop">${icon("close", "sm")}</button></div>`).join("")}
+    <div class="actions"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="addStop">${icon("pin")}Add stop</button><button class="btn" id="clear">Clear</button></div>`;
+  $("addStop").onclick = () => { state.pickFor = "stop"; q.value = ""; q.placeholder = "Search for a stop"; q.focus(); };
+  sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });
   sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
   $("startNav").onclick = startNav;
   $("clear").onclick = clearAll;
@@ -509,6 +520,7 @@ function navUpdate() {
   updateDriveBar(Math.max(0, rt.distance - sn.along));
   const stage = d < 60 ? 3 : d < 150 ? 2 : d < 800 ? 1 : 0, key = state.stepIdx + ":" + stage;
   if (stage && !spoken[key] && !(stage === 1 && s.distance < 300)) { spoken[key] = 1; say(stage === 3 ? instruction(s) : `In ${fmtDist(d)}, ${instruction(s)}`); }
+  if (s.maneuver.type === "waypoint" && d < 40 && !spoken["w" + state.stepIdx]) { spoken["w" + state.stepIdx] = 1; say("You have reached your stop"); }
   if (s.maneuver.type === "arrive" && d < 40) { say("You have arrived"); stopNav(); return; }
   hazardCheck();
   // Camera: behind the car, looking down the road, car in the lower third.

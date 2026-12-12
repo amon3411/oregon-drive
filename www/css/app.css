@@ -257,3 +257,7 @@ body:has(.view.on)::before{content:"";position:fixed;top:0;left:0;right:0;height
 .qa .lchip .ic{width:16px;height:16px}
 #toast{position:fixed;left:50%;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);z-index:70;background:#323232;color:#fff;padding:10px 16px;border-radius:8px;font-size:14px;max-width:80vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
+
+.stoprow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.stoprow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stoprow button{background:none;border:0;color:var(--dim);padding:6px}

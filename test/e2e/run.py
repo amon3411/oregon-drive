@@ -249,10 +249,23 @@ def saved_places(pw):
     ok(a.visible("#goRoute"), "tapping Home should set it as the destination")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
+def add_stop(pw):
+    net = Net(); a = App(pw, net)
+    a.route_to_sisters()
+    ok("arrive" in a.text("#sheet"), "route sheet should show an arrival time")
+    a.page.click("#addStop"); a.page.wait_for_timeout(300)
+    a.page.locator("#results [data-r]", has_text="Corvallis").first.click(); a.page.wait_for_timeout(2500)
+    ok("Stop 1" in a.text("#sheet") and "Corvallis" in a.text("#sheet"), "stop should be listed in the sheet")
+    last = [h for h in net.hits if "osrm" in h][-1]
+    ok(last.count("%3B") + last.count(";") == 2, f"route request should have 3 points: {last}")
+    a.page.click("[data-rmstop]"); a.page.wait_for_timeout(2500)
+    ok("Stop 1" not in a.text("#sheet"), "stop should be removable")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

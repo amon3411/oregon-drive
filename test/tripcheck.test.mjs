@@ -196,3 +196,12 @@ test("report text drops stray markup", () => {
   const t = describeReport({ road: "Packed snow", wx: "Snow", rules: ["Chains Required. Vehicles towing must use chains. <No Snow Zone>"], snowIn: 0 });
   assert.ok(!/[<>]/.test(t), t);
 });
+
+import { mergeLegs } from "../www/js/routing.js";
+test("trip with a stop merges into one leg and keeps the stop", () => {
+  const st = (type, d) => ({ maneuver: { type }, distance: d, name: "" });
+  const r = mergeLegs({ distance: 30, duration: 60, legs: [{ steps: [st("depart", 10), st("arrive", 0)] }, { steps: [st("depart", 0), st("turn", 20), st("arrive", 0)] }] });
+  assert.equal(r.legs.length, 1);
+  assert.deepEqual(r.legs[0].steps.map(s => s.maneuver.type), ["depart", "waypoint", "turn", "arrive"]);
+  assert.equal(r.legs[0].steps[1].stop, 1);
+});
