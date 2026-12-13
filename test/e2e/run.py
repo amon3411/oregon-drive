@@ -144,7 +144,7 @@ def camera_feed(pw):
     ok(a.page.evaluate("document.documentElement.scrollWidth <= innerWidth && scrollY === 0"), "page slid or scrolled sideways")
     a.shot("camera-feed")
     a.page.click("#feedOpen"); a.page.wait_for_timeout(300)
-    ok(a.visible("#viewer") and a.visible("#vimg"), "full-screen camera window did not open")
+    ok(a.visible("#viewer") and a.visible("#viewClose"), "full-screen camera window did not open")
     a.shot("camera-viewer")
     a.page.go_back(); a.page.wait_for_timeout(300)
     ok(not a.visible("#viewer") and a.visible("#feed"), "Back should close the full-screen window and keep the card")

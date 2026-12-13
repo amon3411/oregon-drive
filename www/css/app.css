@@ -409,3 +409,31 @@ body.driving #feed{display:none}
 #viewer.zoom img{max-width:none;max-height:none;width:240%;height:auto}
 #viewer footer{display:flex;justify-content:space-between;gap:12px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));font-size:13px;color:#bdc1c6}
 #viewer footer a{color:#8ab4f8;text-decoration:none;white-space:nowrap}
+
+/* --- UI review pass --- */
+/* Status bar: dark gradient so the clock and icons stay readable over any map */
+body::before{content:"";position:fixed;left:0;right:0;top:0;height:calc(env(safe-area-inset-top) + 14px);z-index:60;pointer-events:none;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,0))}
+body.searching::before{display:none}
+/* Sentence-case headings, one style everywhere */
+.section,#poiPanel .lgrp,.lgrp{text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;color:var(--text)}
+.section{margin:20px 0 4px}
+/* Compact route sheet */
+#sheet{max-height:58%}
+.drate{margin-top:8px;padding:8px 12px}
+.drate .dtop{display:flex;align-items:center;gap:10px}
+.drate .dtop .dbar{flex:1;margin:0}
+.drate .dtop b{white-space:nowrap}
+.drate small{margin-top:4px}
+#sheet .eta{margin-top:8px}
+.actions.pills{margin-top:10px}
+.actions.pills .btn{padding:0 12px;white-space:nowrap;font-size:15px;min-width:0}
+.actions.pills .btn .ic{margin-right:4px}
+#tripRep .drate .dtop{display:block}
+#tripRep .drate .dtop b,#tripRep .drate .dtop span{display:inline}
+#tripRep .drate .dtop span{float:right}
+#tripRep .drate .dbar{margin:8px 0}
+/* Map details panel scrolls with room at the end */
+#poiPanel{padding-bottom:28px;overscroll-behavior:contain}
+.qa{padding:2px 0 6px;scrollbar-width:none}
+.qa::-webkit-scrollbar{display:none}
+.qa .dim{align-self:center;white-space:nowrap}

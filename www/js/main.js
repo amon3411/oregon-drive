@@ -125,7 +125,7 @@ function renderCat(loading, err) {
   sheet.style.display = "block";
   sheet.innerHTML = `<div class="handle"></div><div class="phead"><div class="title">${esc(cat.title)}</div><button class="fab on" id="catClose" aria-label="Close">${icon("close")}</button></div>
     ${gas ? `<div class="gavg">${eia ? `<b>$${eia.price.toFixed(2)}</b> regular average · ${esc(eia.area)}, week of ${esc(eia.period)} <span class="dim">(EIA)</span>` : store.get("eia_key") ? "Loading the weekly average…" : "Add a free EIA key in Settings to see the weekly average."}</div>` : ""}
-    <div class="pfilters"><button id="f24" class="${only24 ? "on" : ""}">Open 24 hours</button>${gas ? `<button id="fCheap" class="${cheapest ? "on" : ""}">Cheapest first</button>` : ""}<span class="dim small">${cheapest && gas ? "Logged prices" : "Nearest first"}</span></div>
+    <div class="pfilters"><button id="f24" class="${only24 ? "on" : ""}">Open 24 hours</button>${gas ? `<button id="fCheap" class="${cheapest ? "on" : ""}">Cheapest first</button>` : ""}<span class="dim small">${cheapest && gas ? "Logged prices" : "Sorted nearest first"}</span></div>
     <div class="plist">${loading ? `<div class="dim">Searching…</div>` : err ? `<div class="dim">${esc(err)}</div>` : rows || `<div class="dim">Nothing found near here. Try moving the map.</div>`}</div>`;
   $("catClose").onclick = closeCat;
   $("f24").onclick = () => { only24 = !only24; showFound(); renderCat(); };
@@ -475,16 +475,15 @@ function renderRouteSheet() {
       <button id="clear" class="rb" aria-label="Close directions">${icon("close")}</button></div></div>
     ${list.length > 1 ? `<div class="routes" role="tablist">${list.map((y, k) => `<button role="tab" aria-selected="${k === i}" data-r="${k}" class="${k === i ? "on" : ""}"><b>${fmtTime(y.route.duration)}</b><span>${routeLabel(y, k)}${viaOf(y.route) ? " · " + esc(viaOf(y.route)) : ""}</span><span class="dg dg-${y.danger.level}">${y.danger.label}</span></button>`).join("")}</div>` : ""}
     <div class="drate dg-${x.danger.level}" role="group" aria-label="Danger rating: ${x.danger.label}, ${x.danger.score} out of 100">
-      <div class="dtop"><b>${x.danger.label}</b><span>${x.danger.score}/100</span></div>
-      <div class="dbar" aria-hidden="true"><i style="width:${Math.max(4, x.danger.score)}%"></i></div>
-      <small>${x.danger.reasons.length ? esc(x.danger.reasons.slice(0, 3).join(" · ")) : "Nothing reported on this route right now"}. Based on live TripCheck data, not a forecast.</small></div>
+      <div class="dtop"><b>${x.danger.label}</b><div class="dbar" aria-hidden="true"><i style="width:${Math.max(4, x.danger.score)}%"></i></div><span>${x.danger.score}/100</span></div>
+      <small>${x.danger.reasons.length ? esc(x.danger.reasons.slice(0, 3).join(" · ")) : "Nothing reported on this route right now"}</small></div>
     <div class="eta"><b>${fmtTime(r.duration)}</b><span>(${miles(r.distance).toFixed(0)} mi)</span></div>
     <div class="sub">Arrive at ${arrive}${viaOf(r) ? " · via " + esc(viaOf(r)) : ""}${state.from === BEND ? " · starting from Bend" : ""}</div>
     <div class="rowline">${chips}</div>${note ? `<div class="note">${esc(note)}</div>` : ""}${state.routes && state.routes.ignoredAvoid ? `<div class="note">The route server couldn't avoid that, so this is the normal route.</div>` : ""}
     ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop ${k + 1}">${icon("close", "sm")}</button></div>`).join("")}
     <div class="qa along" role="group" aria-label="Search along the route"><span class="dim small">Along the route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
     ${state.showSteps ? `<div class="steps">${stepsHtml}</div>` : ""}
-    <div class="actions pills"><button class="btn primary" id="tripBtn">${icon("alert")}Trip report</button><button class="btn" id="addStop">${icon("pin")}Add stops</button><button class="btn" id="stepsBtn" aria-expanded="${!!state.showSteps}">${state.showSteps ? "Hide steps" : "Steps"}</button></div>`;
+    <div class="actions pills"><button class="btn primary" id="tripBtn">${icon("alert")}Trip report</button><button class="btn" id="addStop">${icon("pin")}Stops</button><button class="btn" id="stepsBtn" aria-expanded="${!!state.showSteps}">${state.showSteps ? "Hide steps" : "Steps"}</button></div>`;
   sheet.querySelectorAll(".st .turn").forEach((el, k) => { el.style.transform = `rotate(${arrowDeg(r.legs[0].steps[k].maneuver)}deg)`; });
   sheet.querySelectorAll("[data-along]").forEach(b => b.onclick = () => runAlong(CATEGORIES.find(c => c.id === b.dataset.along)));
   $("stepsBtn").onclick = () => { state.showSteps = !state.showSteps; renderRouteSheet(); };
@@ -795,7 +794,7 @@ function cameraPopup(p, lngLat) {
       <div class="fmeta"><span>Camera courtesy of ODOT</span></div>` : `<div class="fmeta"><span>This camera has no image link.</span></div>` });
   const im = f.querySelector("img");
   if (!im) return;
-  im.onerror = () => { $("feedMsg").textContent = "Couldn't load this camera. It may be offline."; };
+  im.onerror = () => { const m = $("feedMsg"); if (m) m.textContent = "Couldn't load this camera. It may be offline."; };
   feedTimer = setInterval(() => { im.src = camSrc(p); }, 20000);
   $("feedOpen").onclick = () => openViewer(p);
 }
@@ -811,7 +810,7 @@ function openViewer(p) {
   $("viewClose").onclick = () => closeLayer("viewer");
   const im = $("vimg");
   im.onclick = () => v.classList.toggle("zoom");
-  im.onerror = () => { $("viewMsg").textContent = "Couldn't load this camera. It may be offline."; };
+  im.onerror = () => { const m = $("viewMsg"); if (m) m.textContent = "Couldn't load this camera. It may be offline."; };
   viewTimer = setInterval(() => { im.src = camSrc(p); }, 20000);
 }
 
