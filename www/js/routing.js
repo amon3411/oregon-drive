@@ -7,7 +7,7 @@ let preferred = 0;
 async function osrm(path, query, timeout) {
   let err; const tried = [];
   // OSM-run servers refuse anonymous clients; the Android HTTP stack sends a generic agent, so identify the app.
-  const headers = { "User-Agent": "OregonDrive/0.2 (+https://github.com/amon3411/oregon-drive)" };
+  const headers = { "User-Agent": "Wayfare/0.2 (+https://github.com/amon3411/oregon-drive)" };
   for (let n = 0; n < OSRM_URLS.length; n++) {
     const k = (preferred + n) % OSRM_URLS.length;
     try {

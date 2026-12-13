@@ -1,6 +1,6 @@
 {
   "appId": "app.oregondrive",
-  "appName": "Oregon Drive",
+  "appName": "Wayfare",
   "webDir": "www",
   "server": { "androidScheme": "https" },
   "plugins": {

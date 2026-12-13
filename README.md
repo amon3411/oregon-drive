@@ -1,4 +1,6 @@
-# Oregon Drive
+# Wayfare
+
+A travel app for Oregon with a danger rating for every route, live road cameras, and Flock and speed camera locations. (Formerly Oregon Drive; the repo and app ID keep the old name so updates still install over it.)
 
 A Google-Maps-style drive app for Oregon, starting with the **Bend, Eugene and Newport** area (US-20 / OR-126 / OR-22).
 It shows live ODOT TripCheck incidents and National Weather Service alerts, finds routes, warns you about incidents

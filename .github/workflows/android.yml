@@ -70,5 +70,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v${VERSION_NAME}" "OregonDrive-${VERSION_NAME}.apk" \
-            --title "Oregon Drive ${VERSION_NAME}" \
+            --title "Wayfare ${VERSION_NAME}" \
             --notes "Signed build ${VERSION_NAME} from ${GITHUB_SHA::7}. Obtainium picks this up automatically; or tap the APK to install."
