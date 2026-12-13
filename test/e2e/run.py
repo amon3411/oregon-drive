@@ -36,6 +36,7 @@ class Net:
         u = r.request.url; self.hits.append(u)
         if "odot.state" in u:
             if self.tc_status != 200: return r.fulfill(status=self.tc_status, body="{}")
+            if "cctv" in u.lower(): return r.fulfill(json={"cctv": [{"device-id": "7", "device-name": "OR126 at Test", "route-id": "OR126", "milepoint": "12.3", "latitude": lerp(0.4)[1], "longitude": lerp(0.4)[0], "cctv-url": "https://tripcheck.com/RoadCams/cams/test.jpg"}]})
             return r.fulfill(json=self.inc if "Incidents" in u and "Metadata" not in u else {})
         if "routing.openstreetmap.de" in u: self.hits.append("FALLBACK " + u); return r.fulfill(json={"routes": self.routes})
         if "osrm" in u:
@@ -132,20 +133,31 @@ def route_choices(pw):
     ok(a.page.locator(".rlabel.dg-low, .rlabel.dg-moderate, .rlabel.dg-high, .rlabel.dg-severe").count() >= 1, "map bubbles lack danger class")
     a.shot("routes"); a.close()
 
-def drive(pw):
-    net = Net(); a = App(pw, net, at=lerp(0.3))
-    a.route_to_sisters()
-    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(1200)
-    ok(a.page.evaluate("document.body.classList.contains('driving')"), "drive mode did not start")
-    a.gps(lerp(0.34)); d1 = a.text("#turnDist")
-    ok(a.visible(".car"), "car marker missing")
-    a.gps(lerp(0.44)); d2 = a.text("#turnDist")
-    ok(d1 != d2, f"distance to next turn did not change ({d1} -> {d2})")
-    ok(a.visible("#hazard") and "ahead" in a.text("#hazard"), "crash-ahead banner missing")
-    a.shot("drive")
-    before = net.count("osrm")
-    for _ in range(4): a.gps([MID[0] + 0.3, MID[1] - 0.3])            # far off the road
-    ok(net.count("osrm") > before, "going off route should ask for a new route")
+def camera_feed(pw):
+    net = Net(); a = App(pw, net)
+    a.page.wait_for_timeout(800)
+    a.page.evaluate("""() => { const m = window.__map, c = m.project([%f, %f]); m.fire('click', { point: c, lngLat: {lng: %f, lat: %f}, originalEvent: {} }); }""" % (lerp(0.4)[0], lerp(0.4)[1], lerp(0.4)[0], lerp(0.4)[1]))
+    a.page.wait_for_timeout(500)
+    ok(a.visible("#feed") and "OR126 at Test" in a.text("#feed"), "camera card did not open: " + a.text("#feed"))
+    box = a.page.evaluate("(() => { const r = document.querySelector('#feed').getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom, innerWidth, innerHeight]; })()")
+    ok(box[0] >= 0 and box[1] <= box[4] + 0.5 and box[2] >= 0, f"camera card off screen: {box}")
+    ok(a.page.evaluate("document.documentElement.scrollWidth <= innerWidth && scrollY === 0"), "page slid or scrolled sideways")
+    a.shot("camera-feed")
+    a.page.click("#feedClose"); ok(not a.visible("#feed"), "camera card did not close")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
+def trip_report(pw):
+    net = Net(); a = App(pw, net); a.route_to_sisters()
+    ok(not a.visible("#startNav") if a.page.locator("#startNav").count() else True, "no driving mode button expected")
+    a.page.click("#tripBtn"); a.page.wait_for_timeout(400)
+    ok(a.visible("#tripRep"), "trip report did not open")
+    t = a.text("#tripRep")
+    for w in ["Safety warnings", "Police alerts", "Traffic cameras", "Flock", "Two vehicle crash"]:
+        ok(w in t, f"trip report missing {w!r}: {t[:300]}")
+    ok(a.page.evaluate("document.querySelector('#tripRep').scrollWidth <= innerWidth"), "trip report scrolls sideways")
+    a.shot("trip-report")
+    a.page.locator("#tripRep [data-feed]").first.click(); a.page.wait_for_timeout(400)
+    ok(a.visible("#feed") and not a.visible("#tripRep"), "View live should open the camera card")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def places_layer(pw):
@@ -159,13 +171,6 @@ def places_layer(pw):
     ok("flock" in kinds, f"Flock camera not recognised: {kinds}")
     ok("Flock cameras" in a.text("#poiPanel"), "Flock toggle missing")
     a.shot("places-panel"); a.close()
-
-def camera_warning(pw):
-    net = Net(); a = App(pw, net, at=lerp(0.3)); a.route_to_sisters()
-    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(1000)
-    a.gps(lerp(0.34)); a.gps(lerp(0.5))
-    ok("Speed camera" in a.text("#hazardTxt"), "speed camera warning missing: " + a.text("#hazardTxt"))
-    ok(not a.errors, f"JS errors: {a.errors}"); a.shot("camera-warning"); a.close()
 
 def brand_search(pw):
     net = Net()
@@ -226,21 +231,6 @@ def map_types(pw):
     a.shot("satellite")
     a.page.click('#mapTypes [data-t="terrain"]'); a.page.wait_for_timeout(500)
     ok(any("USGSTopo" in h for h in net.hits), "terrain should request USGS topo tiles")
-    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
-
-def speed_badge(pw):
-    net = Net(); a = App(pw, net, at=lerp(0.3)); a.route_to_sisters()
-    a.page.locator(".routes button", has_text="US 20").click(); a.page.click("#startNav"); a.page.wait_for_timeout(800)
-    ok(a.visible("#speed"), "speed badge should show while navigating")
-    b = a.page.locator("#speed").bounding_box()
-    a.page.mouse.move(b["x"] + 30, b["y"] + 30); a.page.mouse.down(); a.page.mouse.move(250, 300, steps=8); a.page.mouse.up(); a.page.wait_for_timeout(200)
-    b2 = a.page.locator("#speed").bounding_box()
-    ok(abs(b2["x"] - b["x"]) > 50 or abs(b2["y"] - b["y"]) > 50, f"speed badge did not move: {b} -> {b2}")
-    a.shot("speed-moved")
-    a.page.mouse.move(b2["x"] + 30, b2["y"] + 30); a.page.mouse.down(); a.page.wait_for_timeout(1100); a.page.mouse.up(); a.page.wait_for_timeout(200)
-    ok(not a.visible("#speed"), "holding the badge should close it")
-    a.page.click("#dbExit"); a.page.click("#lyPoi"); a.page.click("#lySpeed"); a.page.wait_for_timeout(200)
-    ok(a.page.evaluate("!document.body.classList.contains('nospeed')"), "Speed chip should bring it back")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def saved_places(pw):
@@ -322,7 +312,7 @@ def routing_fallback(pw):
     net = Net(); net.osrm_status = 403; a = App(pw, net)
     a.route_to_sisters()
     ok(net.count("FALLBACK") >= 1, "a 403 from the main routing server should fall back to the second one")
-    ok(a.visible("#startNav"), "route should still be shown after falling back: " + a.text("#sheet"))
+    ok(a.visible("#tripBtn"), "route should still be shown after falling back: " + a.text("#sheet"))
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def alerts_layout(pw):
@@ -336,7 +326,7 @@ def alerts_layout(pw):
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, drive, places_layer, camera_warning, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, speed_badge, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, alerts_layout, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, camera_feed, trip_report, places_layer, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, alerts_layout, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

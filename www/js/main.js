@@ -8,7 +8,7 @@ import { record, hotspots } from "./history.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces, categoryTag } from "./search.js";
 import { loadEia, getPrices, setPrice, ageText, isStale } from "./gas.js";
-import { fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
+import { alongRoute, fetchRoute, fetchRoutes, rankRoutes, instruction, incidentsNearRoute, distToRoute, hazardsAhead, snapToRoute } from "./routing.js";
 import { watchLocation, keepAwake } from "./location.js";
 import { createMap, map, setMapType, setData, point, incidentsGeoJson, camerasGeoJson, filterIncidents } from "./map.js";
 import { poll, cacheGet, cacheSet } from "./net.js";
@@ -466,7 +466,7 @@ function renderRouteSheet() {
     ${(state.stops || []).map((s, k) => `<div class="stoprow">${icon("pin", "sm")}<span>Stop ${k + 1}: ${esc(s.name.split(",")[0])}</span><button data-rmstop="${k}" aria-label="Remove stop ${k + 1}">${icon("close", "sm")}</button></div>`).join("")}
     <div class="qa along" role="group" aria-label="Search along the route"><span class="dim small">Along the route</span>${["gas", "coffee", "food", "ev", "rest"].map(id => { const c = CATEGORIES.find(x => x.id === id); return `<button class="lchip" data-along="${id}">${esc(c.label)}</button>`; }).join("")}</div>
     ${state.showSteps ? `<div class="steps">${stepsHtml}</div>` : ""}
-    <div class="actions pills"><button class="btn primary" id="startNav">${icon("nav")}Start</button><button class="btn" id="addStop">${icon("pin")}Add stops</button><button class="btn" id="stepsBtn" aria-expanded="${!!state.showSteps}">${state.showSteps ? "Hide steps" : "Steps"}</button></div>`;
+    <div class="actions pills"><button class="btn primary" id="tripBtn">${icon("alert")}Trip report</button><button class="btn" id="addStop">${icon("pin")}Add stops</button><button class="btn" id="stepsBtn" aria-expanded="${!!state.showSteps}">${state.showSteps ? "Hide steps" : "Steps"}</button></div>`;
   sheet.querySelectorAll(".st .turn").forEach((el, k) => { el.style.transform = `rotate(${arrowDeg(r.legs[0].steps[k].maneuver)}deg)`; });
   sheet.querySelectorAll("[data-along]").forEach(b => b.onclick = () => runAlong(CATEGORIES.find(c => c.id === b.dataset.along)));
   $("stepsBtn").onclick = () => { state.showSteps = !state.showSteps; renderRouteSheet(); };
@@ -475,11 +475,60 @@ function renderRouteSheet() {
   $("addStop").onclick = () => { state.pickFor = "stop"; q.value = ""; q.placeholder = "Search for a stop"; q.focus(); };
   sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });
   sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
-  $("startNav").onclick = startNav;
+  $("tripBtn").onclick = openTripReport;
   $("clear").onclick = clearAll;
 }
 
 // Trip options: full-screen list of switches, like Google Maps.
+// ---- Trip report: everything on or near the route, in order from the start ----
+const tripItems = x => {
+  const r = x.route, inc = state.incidents, miLabel = m => `Mile ${miles(m).toFixed(0)}`;
+  const mk = (a, o) => ({ at: a.at, off: a.off, ...o });
+  const warns = [], police = [], cams = [], plates = [], svc = [];
+  for (const a of alongRoute(r, inc, 500)) {
+    const i = a.item, o = mk(a, { id: i.id, kind: i.kind, title: sentence(i.title), detail: clean(i.detail), lon: i.lon, lat: i.lat });
+    (i.kind === "police" ? police : warns).push(o);
+  }
+  for (const a of alongRoute(r, state.reports.filter(z => z.chains), 4000)) warns.push(mk(a, { kind: "weather", title: "Chains or traction tires required", detail: clean(a.item.name || ""), lon: a.item.lon, lat: a.item.lat }));
+  for (const a of alongRoute(r, state.rwis.filter(z => z.icy), 3000)) warns.push(mk(a, { kind: "weather", title: "Freezing at " + sentence(a.item.name), detail: "Watch for ice on the road", lon: a.item.lon, lat: a.item.lat }));
+  for (const a of alongRoute(r, state.dms.filter(d => d.msg), 400)) warns.push(mk(a, { kind: "sign", title: "Message sign", detail: signLines(a.item).join(" / "), lon: a.item.lon, lat: a.item.lat }));
+  for (const a of alongRoute(r, state.cameras, 500)) cams.push(mk(a, { title: a.item.name, detail: [a.item.route, a.item.milepoint && "Milepost " + a.item.milepoint].filter(Boolean).join(" · "), url: a.item.url, lon: a.item.lon, lat: a.item.lat, cam: a.item }));
+  for (const a of alongRoute(r, pois.filter(z => ["flock", "alpr", "speed", "red"].includes(z.kind)), 300)) {
+    const z = a.item;
+    plates.push(mk(a, { kind: z.kind, title: z.name || POI_KINDS[z.kind].label, detail: [POI_KINDS[z.kind].label, z.owner && "Run by " + z.owner, z.maxspeed && "Limit " + z.maxspeed, z.dir && "Faces " + z.dir].filter(Boolean).join(" · "), lon: z.lon, lat: z.lat }));
+  }
+  for (const a of alongRoute(r, pois.filter(z => ["fuel", "ev", "rest"].includes(z.kind)), 1500)) svc.push(mk(a, { kind: a.item.kind, title: a.item.name || POI_KINDS[a.item.kind].label, detail: POI_KINDS[a.item.kind].label, lon: a.item.lon, lat: a.item.lat }));
+  const by = (l) => l.sort((a, b) => a.at - b.at);
+  return { warns: by(warns), police: by(police), cams, plates, svc, miLabel };
+};
+const ICON_OF = { crash: "alert", closure: "block", police: "alert", weather: "temp", work: "cone", incident: "alert", sign: "sign", flock: "cam", alpr: "cam", speed: "cam", red: "cam", fuel: "pin", ev: "pin", rest: "pin" };
+function tripRows(list, mi, more) {
+  if (!list.length) return "";
+  return list.map((o, n) => `<div class="tr" data-lon="${o.lon}" data-lat="${o.lat}"><span class="tri">${icon(ICON_OF[o.kind] || "cam", "sm")}</span>
+    <span class="trt"><b>${esc(o.title)}</b>${o.detail ? `<small>${esc(o.detail)}</small>` : ""}</span><span class="trm">${esc(mi(o.at))}</span>
+    <span class="tra">${o.cam ? `<button class="lchip" data-feed="${n}">View live</button>` : ""}<button class="lchip" data-show="1">Show on map</button></span></div>`).join("");
+}
+function openTripReport() {
+  const x = state.routes[state.routeIdx], T = tripItems(x), box = $("tripRep"), d = x.danger;
+  const mi = m => `Mile ${miles(m).toFixed(0)}`;
+  const sec = (title, n, body, empty) => `<h3>${esc(title)} <span>${n}</span></h3>${n ? body : `<p class="dim small">${esc(empty)}</p>`}`;
+  $("trBody").innerHTML = `
+    <div class="drate dg-${d.level}"><div class="dtop"><b>${d.label}</b><span>${d.score}/100</span></div><div class="dbar" aria-hidden="true"><i style="width:${Math.max(4, d.score)}%"></i></div>
+      <small>${esc(fmtTime(x.route.duration))} · ${miles(x.route.distance).toFixed(0)} mi${viaOf(x.route) ? " · via " + esc(viaOf(x.route)) : ""}. Based on live TripCheck data, not a forecast.</small></div>
+    ${sec("Safety warnings", T.warns.length, `<div class="trl" data-sec="warns">${tripRows(T.warns, mi)}</div>`, "Nothing reported on this route right now.")}
+    ${sec("Police alerts", T.police.length, `<div class="trl" data-sec="police">${tripRows(T.police, mi)}</div>`, "No police activity listed by ODOT along this route. Police only appear when ODOT reports them.")}
+    ${sec("Traffic cameras", T.cams.length, `<div class="trl" data-sec="cams">${tripRows(T.cams, mi)}</div>`, "No traffic cameras on this route.")}
+    ${sec("Flock, plate reader and speed cameras", T.plates.length, `<div class="trl" data-sec="plates">${tripRows(T.plates, mi)}</div>`, "None mapped on this route. OpenStreetMap volunteers map these, so some may be missing.")}
+    ${sec("Gas, charging and rest stops", T.svc.length, `<div class="trl" data-sec="svc">${tripRows(T.svc.slice(0, 15), mi)}</div>`, "None found within a mile of the route.")}`;
+  box.querySelectorAll(".trl").forEach(l => {
+    const list = T[l.dataset.sec];
+    l.querySelectorAll("[data-show]").forEach(b => b.onclick = () => { const r = b.closest(".tr"); box.hidden = true; map.flyTo({ center: [+r.dataset.lon, +r.dataset.lat], zoom: 14 }); });
+    l.querySelectorAll("[data-feed]").forEach(b => b.onclick = () => { const o = list[+b.dataset.feed]; box.hidden = true; cameraPopup(o.cam, [o.lon, o.lat]); });
+  });
+  box.hidden = false; box.scrollTop = 0; $("trClose").focus();
+}
+$("trClose").onclick = () => { $("tripRep").hidden = true; };
+
 function openTripOpts() {
   const a = avoidOpts(), box = $("tripOpts");
   box.querySelectorAll(".sw").forEach(b => { b.setAttribute("aria-checked", String(!!a[b.dataset.k])); b.onclick = () => { const o = avoidOpts(); o[b.dataset.k] = !o[b.dataset.k]; store.set("avoid", JSON.stringify(o)); b.setAttribute("aria-checked", String(!!o[b.dataset.k])); box.dataset.changed = "1"; }; });
@@ -705,19 +754,34 @@ q.addEventListener("input", () => {
   timer = setTimeout(() => runSearch(false), 350);      // Photon is meant for typing; still debounced and abortable
 });
 
-// Live traffic camera: the image reloads every 20 s while the popup is open; tap it for full size.
+// Live traffic camera: a card above the nav bar (never a map popup, so it always fits the screen).
+// The picture reloads every 20 s while the card is open.
+let feedTimer = null;
+function closeFeed() { clearInterval(feedTimer); feedTimer = null; const f = $("feed"); f.hidden = true; f.innerHTML = ""; }
 function cameraPopup(p, lngLat) {
-  const src = () => p.url ? `${p.url}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}` : "";
-  const img = p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener"><img class="feed" src="${esc(src())}" alt="Live view: ${esc(p.name)}"></a><div class="dim small feedmsg">Live view, updates every 20 seconds</div>` : `<div class="dim small">This camera has no image link.</div>`;
-  const pop = new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(lngLat)
-    .setHTML(`<b>${esc(p.name)}</b><div class="dim small">${esc(p.route)}${p.milepoint ? " · MP " + esc(p.milepoint) : ""}</div>${img}<div class="dim small" style="margin-top:6px">Camera courtesy of ODOT</div>`).addTo(map);
-  const el = pop.getElement(), im = el && el.querySelector("img.feed");
+  closeFeed();
+  const f = $("feed"), src = () => `${p.url}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+  f.innerHTML = `<div class="handle"></div>
+    <div class="fhead"><div><b>${esc(p.name)}</b><small>${esc(p.route)}${p.milepoint ? " · Milepost " + esc(p.milepoint) : ""}</small></div>
+      <button class="rb" id="feedClose" aria-label="Close camera">${icon("close")}</button></div>
+    ${p.url ? `<div class="fimg"><img src="${esc(src())}" alt="Live view: ${esc(p.name)}"></div>
+      <div class="fmeta"><span id="feedMsg">Live view, updates every 20 seconds</span><a href="${esc(p.url)}" target="_blank" rel="noopener">Open full size</a></div>` : `<div class="fmeta"><span>This camera has no image link.</span></div>`}
+    <div class="fmeta"><span>Camera courtesy of ODOT</span></div>`;
+  f.hidden = false;
+  $("feedClose").onclick = closeFeed;
+  const im = f.querySelector("img");
   if (im) {
-    im.onerror = () => { const m = el.querySelector(".feedmsg"); if (m) m.textContent = "Couldn't load this camera. It may be offline."; };
-    const t = setInterval(() => { if (!pop.isOpen()) return clearInterval(t); im.src = src(); }, 20000);
-    pop.on("close", () => clearInterval(t));
+    im.onerror = () => { $("feedMsg").textContent = "Couldn't load this camera. It may be offline."; };
+    im.onload = () => { $("feedMsg").textContent = "Live view, updates every 20 seconds"; };
+    feedTimer = setInterval(() => { im.src = src(); }, 20000);
   }
+  if (lngLat && !state.navOn) map.easeTo({ center: lngLat, offset: [0, -120], duration: 400 });
 }
+
+// The page itself must never scroll or slide: pin it back if the WebView tries (focus, popups, expanding sheets).
+const pin = () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; };
+window.addEventListener("scroll", pin, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener("scroll", pin);
 
 /* ---------- boot ---------- */
 async function boot() {
@@ -807,7 +871,7 @@ async function boot() {
   new MutationObserver(() => { const h = sheet.style.display === "none" ? 0 : sheet.offsetHeight; document.documentElement.style.setProperty("--sheetH", h + "px"); }).observe(sheet, { attributes: true, attributeFilter: ["style"] });
   loadHereWeather();
   // Data requests above run while the map is still loading; push everything onto it as soon as it is ready.
-  await mapReady;
+  await mapReady; window.__map = map;   // handy for tests and debugging
   drawSaved();
   map.on("dragend", () => { if (cat && catCenter && haversine(catCenter, [map.getCenter().lng, map.getCenter().lat]) > 1500) $("areaBtn").style.display = "block"; });
   // Compass: appears when the map is rotated or tilted, tap to point north again.

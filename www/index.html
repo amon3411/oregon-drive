@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#202124" media="(prefers-color-scheme: dark)">
@@ -99,6 +99,11 @@
 <div id="speed" aria-label="Speed"><b id="spdNum">0</b><span>mph</span><i id="limit" aria-label="Speed limit"></i></div>
 <div id="banner" role="status"><svg class="ic"><use href="#i-alert"/></svg><span id="bannerTxt"></span></div>
 <div id="sheet"></div>
+<section id="feed" role="region" aria-label="Live camera" hidden></section>
+<section id="tripRep" role="dialog" aria-modal="true" aria-labelledby="trTitle" hidden>
+  <header><button id="trClose" class="rb" aria-label="Close trip report"><svg class="ic"><use href="#i-close"/></svg></button><h2 id="trTitle">Trip report</h2></header>
+  <div id="trBody"></div>
+</section>
 <section id="tripOpts" role="dialog" aria-modal="true" aria-labelledby="toTitle" hidden>
   <header><button id="toClose" class="rb" aria-label="Close trip options"><svg class="ic"><use href="#i-close"/></svg></button><h2 id="toTitle">Trip options</h2></header>
   <div class="toRow"><span id="lbTolls">Avoid tolls</span><button class="sw" role="switch" aria-labelledby="lbTolls" data-k="tolls" aria-checked="false"></button></div>

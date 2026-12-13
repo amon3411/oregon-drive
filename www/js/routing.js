@@ -192,3 +192,22 @@ export function snapToRoute(route, pos, hint = 0) {
   b.bearing = bearingDeg(b.point, ahead === b.point ? c[c.length - 1] : ahead);
   return b;
 }
+
+// Items within `meters` of the route, each with how far along the trip it sits ("at", meters from the start)
+// and how far off the line it is ("off"). Nearest the start first.
+export function alongRoute(route, items, meters = 500) {
+  if (!route) return [];
+  const c = route.geometry.coordinates, cum = [0];
+  for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + haversine(c[i - 1], c[i]));
+  const out = [];
+  for (const it of items) {
+    const p = [it.lon, it.lat]; let best = null;
+    for (let i = 0; i < c.length - 1; i++) {
+      if (Math.abs(c[i][1] - p[1]) > 0.02 && Math.abs(c[i + 1][1] - p[1]) > 0.02 && (c[i][1] - p[1]) * (c[i + 1][1] - p[1]) > 0) continue;
+      const d = distToSegment(p, c[i], c[i + 1]);
+      if (d < meters && (!best || d < best.off)) best = { item: it, off: d, at: cum[i] + Math.min(haversine(c[i], c[i + 1]), haversine(c[i], p)) };
+    }
+    if (best) out.push(best);
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
