@@ -28,7 +28,24 @@ const applyFilter = () => filterIncidents(Object.keys(KINDS).filter(k => !hidden
 
 /* ---------- small UI helpers ---------- */
 function banner(msg) { $("bannerTxt").textContent = msg || ""; $("banner").style.display = msg ? "flex" : "none"; }
+// Back button: every overlay (card, viewer, report, options, route) is a history entry, so Android Back closes the top one first.
+const layers = []; let silent = 0, ghost = 0;
+function openLayer(name, close, quiet) {
+  const top = layers.find(l => l.name === name);
+  if (top) { if (!quiet) top.close(); top.close = close; return; }   // same overlay, new content: same history entry
+  layers.push({ name, close });
+  if (ghost) { ghost--; history.replaceState({ layer: name }, ""); } else history.pushState({ layer: name }, "");
+}
+// Close an overlay from its own button. keep = something else opens right after, so reuse the history entry.
+function closeLayer(name, keep) {
+  const i = layers.findIndex(l => l.name === name); if (i < 0) return;
+  const wasTop = i === layers.length - 1, l = layers.splice(i, 1)[0];
+  l.close();
+  if (wasTop) { if (keep) ghost++; else { silent++; history.back(); } }
+}
+function closeAllLayers() { while (layers.length) layers.pop().close(); }
 function show(view, push = true) {
+  closeAllLayers();
   // Each tab is a history entry, so the Android Back button returns to the map instead of closing the app.
   if (push && view !== "map" && !(history.state && history.state.v === view)) history.pushState({ v: view }, "");
   document.querySelectorAll(".view").forEach(n => n.classList.toggle("on", n.id === view));
@@ -378,7 +395,7 @@ function setDest(lngLat, name) {
     catch (e) { if (e.name !== "AbortError") toast(url); }
   };
   $("goRoute").onclick = getRoute;
-  $("clear").onclick = clearAll;
+  $("clear").onclick = () => { if (layers.some(l => l.name === "route")) closeLayer("route"); else clearAll(); };
   forecastAt(lngLat).then(w => {
     if (!state.dest || state.dest.lngLat !== lngLat) return;
     const s = sheet.querySelector(".sub") || sheet.querySelector(".title");
@@ -388,6 +405,7 @@ function setDest(lngLat, name) {
 }
 
 function clearAll() {
+  const ri = layers.findIndex(l => l.name === "route"); if (ri >= 0) layers.splice(ri, 1);   // reset from code: drop the entry, no history move
   stopNav(); state.dest = null; state.route = null; sheet.style.display = "none"; $("q").value = "";
   state.pickFor = null; q.placeholder = "Search here"; state.stops = []; routeLabels.forEach(mk => mk.remove()); routeLabels = []; setData("dest"); setData("route"); setData("routealt"); state.routes = null;
 }
@@ -411,7 +429,7 @@ async function getRoute() {
     selectRoute(0, true);
   } catch (e) {
     sheet.innerHTML = `<div class="handle"></div><div class="sub">${esc(e.message)}</div><div class="actions"><button class="btn" id="clear">Clear</button></div>`;
-    $("clear").onclick = clearAll;
+    $("clear").onclick = () => { if (layers.some(l => l.name === "route")) closeLayer("route"); else clearAll(); };
   }
 }
 
@@ -425,7 +443,7 @@ function selectRoute(i, fit) {
     const coords = cur.route.geometry.coordinates;
     map.fitBounds(coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])), { padding: { top: 140, bottom: 420, left: 40, right: 40 } });
   }
-  renderRouteSheet(); drawRouteLabels();
+  openLayer("route", clearAll, true); renderRouteSheet(); drawRouteLabels();
 }
 
 function routeLabel(x, i) { return i === 0 ? (x.fastest ? "Best" : "Recommended") : x.fastest ? "Fastest" : "Alternative"; }
@@ -476,7 +494,7 @@ function renderRouteSheet() {
   sheet.querySelectorAll("[data-rmstop]").forEach(b => b.onclick = () => { state.stops.splice(+b.dataset.rmstop, 1); drawDest(); getRoute(); });
   sheet.querySelectorAll("[data-r]").forEach(b => b.onclick = () => selectRoute(+b.dataset.r, false));
   $("tripBtn").onclick = openTripReport;
-  $("clear").onclick = clearAll;
+  $("clear").onclick = () => { if (layers.some(l => l.name === "route")) closeLayer("route"); else clearAll(); };
 }
 
 // Trip options: full-screen list of switches, like Google Maps.
@@ -522,18 +540,19 @@ function openTripReport() {
     ${sec("Gas, charging and rest stops", T.svc.length, `<div class="trl" data-sec="svc">${tripRows(T.svc.slice(0, 15), mi)}</div>`, "None found within a mile of the route.")}`;
   box.querySelectorAll(".trl").forEach(l => {
     const list = T[l.dataset.sec];
-    l.querySelectorAll("[data-show]").forEach(b => b.onclick = () => { const r = b.closest(".tr"); box.hidden = true; map.flyTo({ center: [+r.dataset.lon, +r.dataset.lat], zoom: 14 }); });
-    l.querySelectorAll("[data-feed]").forEach(b => b.onclick = () => { const o = list[+b.dataset.feed]; box.hidden = true; cameraPopup(o.cam, [o.lon, o.lat]); });
+    l.querySelectorAll("[data-show]").forEach(b => b.onclick = () => { const r = b.closest(".tr"); closeLayer("tripRep"); map.flyTo({ center: [+r.dataset.lon, +r.dataset.lat], zoom: 14 }); });
+    l.querySelectorAll("[data-feed]").forEach(b => b.onclick = () => { const o = list[+b.dataset.feed]; closeLayer("tripRep", true); cameraPopup(o.cam, [o.lon, o.lat]); });
   });
-  box.hidden = false; box.scrollTop = 0; $("trClose").focus();
+  openLayer("tripRep", () => { box.hidden = true; }); box.hidden = false; box.scrollTop = 0; $("trClose").focus();
 }
-$("trClose").onclick = () => { $("tripRep").hidden = true; };
+$("trClose").onclick = () => closeLayer("tripRep");
 
 function openTripOpts() {
   const a = avoidOpts(), box = $("tripOpts");
   box.querySelectorAll(".sw").forEach(b => { b.setAttribute("aria-checked", String(!!a[b.dataset.k])); b.onclick = () => { const o = avoidOpts(); o[b.dataset.k] = !o[b.dataset.k]; store.set("avoid", JSON.stringify(o)); b.setAttribute("aria-checked", String(!!o[b.dataset.k])); box.dataset.changed = "1"; }; });
+  openLayer("tripOpts", () => { box.hidden = true; if (box.dataset.changed) { box.dataset.changed = ""; if (state.dest) getRoute(); } });
   box.hidden = false; $("toClose").focus();
-  $("toClose").onclick = () => { box.hidden = true; if (box.dataset.changed) { box.dataset.changed = ""; if (state.dest) getRoute(); } };
+  $("toClose").onclick = () => closeLayer("tripOpts");
 }
 async function shareTrip() {
   const d = state.dest; if (!d) return;
@@ -754,28 +773,46 @@ q.addEventListener("input", () => {
   timer = setTimeout(() => runSearch(false), 350);      // Photon is meant for typing; still debounced and abortable
 });
 
-// Live traffic camera: a card above the nav bar (never a map popup, so it always fits the screen).
-// The picture reloads every 20 s while the card is open.
+// One info card for everything you tap on the map (cameras, stations, incidents, signs, plate readers).
+// It sits above the nav bar, always fits the screen, and Back closes it.
 let feedTimer = null;
-function closeFeed() { clearInterval(feedTimer); feedTimer = null; const f = $("feed"); f.hidden = true; f.innerHTML = ""; }
-function cameraPopup(p, lngLat) {
-  closeFeed();
-  const f = $("feed"), src = () => `${p.url}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+function openCard({ title, sub, body, lngLat }) {
+  const f = $("feed");
+  openLayer("card", () => { clearInterval(feedTimer); feedTimer = null; f.hidden = true; f.innerHTML = ""; });
   f.innerHTML = `<div class="handle"></div>
-    <div class="fhead"><div><b>${esc(p.name)}</b><small>${esc(p.route)}${p.milepoint ? " · Milepost " + esc(p.milepoint) : ""}</small></div>
-      <button class="rb" id="feedClose" aria-label="Close camera">${icon("close")}</button></div>
-    ${p.url ? `<div class="fimg"><img src="${esc(src())}" alt="Live view: ${esc(p.name)}"></div>
-      <div class="fmeta"><span id="feedMsg">Live view, updates every 20 seconds</span><a href="${esc(p.url)}" target="_blank" rel="noopener">Open full size</a></div>` : `<div class="fmeta"><span>This camera has no image link.</span></div>`}
-    <div class="fmeta"><span>Camera courtesy of ODOT</span></div>`;
-  f.hidden = false;
-  $("feedClose").onclick = closeFeed;
+    <div class="fhead"><div><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>
+      <button class="rb" id="feedClose" aria-label="Close">${icon("close")}</button></div><div class="fbody">${body}</div>`;
+  f.hidden = false; f.scrollTop = 0;
+  $("feedClose").onclick = () => closeLayer("card");
+  if (lngLat) map.easeTo({ center: lngLat, offset: [0, -140], duration: 400 });
+  return f;
+}
+const camSrc = p => `${p.url}${p.url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+function cameraPopup(p, lngLat) {
+  const f = openCard({ title: p.name, sub: [p.route, p.milepoint && "Milepost " + p.milepoint].filter(Boolean).join(" · "), lngLat,
+    body: p.url ? `<button class="fimg" id="feedOpen" aria-label="Open live view full screen"><img src="${esc(camSrc(p))}" alt="Live view: ${esc(p.name)}"></button>
+      <div class="fmeta"><span id="feedMsg">Tap the picture for full screen. Updates every 20 seconds.</span></div>
+      <div class="fmeta"><span>Camera courtesy of ODOT</span></div>` : `<div class="fmeta"><span>This camera has no image link.</span></div>` });
   const im = f.querySelector("img");
-  if (im) {
-    im.onerror = () => { $("feedMsg").textContent = "Couldn't load this camera. It may be offline."; };
-    im.onload = () => { $("feedMsg").textContent = "Live view, updates every 20 seconds"; };
-    feedTimer = setInterval(() => { im.src = src(); }, 20000);
-  }
-  if (lngLat && !state.navOn) map.easeTo({ center: lngLat, offset: [0, -120], duration: 400 });
+  if (!im) return;
+  im.onerror = () => { $("feedMsg").textContent = "Couldn't load this camera. It may be offline."; };
+  feedTimer = setInterval(() => { im.src = camSrc(p); }, 20000);
+  $("feedOpen").onclick = () => openViewer(p);
+}
+// Full-screen camera window: pinch-free zoom by tapping the picture, Back or the close button returns to the card.
+let viewTimer = null;
+function openViewer(p) {
+  const v = $("viewer");
+  openLayer("viewer", () => { clearInterval(viewTimer); viewTimer = null; v.hidden = true; v.innerHTML = ""; });
+  v.innerHTML = `<header><button class="rb" id="viewClose" aria-label="Close full screen">${icon("close")}</button><div><b>${esc(p.name)}</b><small>${esc([p.route, p.milepoint && "Milepost " + p.milepoint].filter(Boolean).join(" · "))}</small></div></header>
+    <div class="vpane" id="vpane"><img id="vimg" src="${esc(camSrc(p))}" alt="Live view: ${esc(p.name)}"></div>
+    <footer><span id="viewMsg">Tap the picture to zoom. Updates every 20 seconds.</span><a href="${esc(p.url)}" target="_blank" rel="noopener">Open in browser</a></footer>`;
+  v.classList.remove("zoom"); v.hidden = false;
+  $("viewClose").onclick = () => closeLayer("viewer");
+  const im = $("vimg");
+  im.onclick = () => v.classList.toggle("zoom");
+  im.onerror = () => { $("viewMsg").textContent = "Couldn't load this camera. It may be offline."; };
+  viewTimer = setInterval(() => { im.src = camSrc(p); }, 20000);
 }
 
 // The page itself must never scroll or slide: pin it back if the WebView tries (focus, popups, expanding sheets).
@@ -814,8 +851,7 @@ async function boot() {
   $("proxy").value = store.get("tc_proxy");
 
   const mapReady = createMap({
-    onIncidentClick: (p, lngLat) => new maplibregl.Popup().setLngLat(lngLat)
-      .setHTML(`<div class="pc"><b>${esc(sentence(p.title))}</b><div class="pl dim">${esc(clean(p.detail))}</div></div>`).addTo(map),
+    onIncidentClick: (p, lngLat) => openCard({ title: sentence(p.title), sub: KINDS[p.kind] || "", lngLat, body: `<div class="pl">${esc(clean(p.detail)) || "<span class='dim'>No more details.</span>"}</div>` }),
     onFoundClick: i => { if (cat) pickFound(i); },
     onSavedClick: (i, kind) => { const my = MP.load(store), s = kind === "home" ? my.home : kind === "work" ? my.work : my.saved[i]; if (s && !state.navOn) setDest(s.lngLat, s.name); },
     onPoiClick: (p, lngLat) => {
@@ -823,9 +859,9 @@ async function boot() {
         p.dir && ["Faces", p.dir.replace(/^(\d+)$/, "$1°")], p.ctype && ["Camera", p.ctype], p.since && ["Since", p.since]].filter(Boolean);
       const about = { flock: "Reads license plates of passing vehicles. Records are held by the operator.", alpr: "Reads license plates of passing vehicles. Records are held by the operator.",
         speed: "Automated speed enforcement. Slow to the posted limit.", red: "Photographs vehicles that run a red light." }[p.kind] || "";
-      const pop = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat)
-        .setHTML(`<b>${esc(p.name || p.label)}</b><div class="facts">${factRows(rows.map(([k, v]) => [esc(k), esc(v)]))}</div>${about ? `<div class="dim small" style="margin-top:6px">${esc(about)}</div>` : ""}<div class="dim small">Mapped by volunteers on OpenStreetMap, so it may be incomplete.</div><button class="btn primary" id="poiGo" style="margin-top:8px">Directions</button>`).addTo(map);
-      setTimeout(() => { const b = document.getElementById("poiGo"); if (b) b.onclick = () => { pop.remove(); setDest([lngLat.lng, lngLat.lat], p.name || p.label); }; }, 0);
+      openCard({ title: p.name || p.label, sub: p.label, lngLat,
+        body: `<div class="facts">${factRows(rows.map(([k, v]) => [esc(k), esc(v)]))}</div>${about ? `<div class="dim small" style="margin-top:8px">${esc(about)}</div>` : ""}<div class="dim small">Mapped by volunteers on OpenStreetMap, so it may be incomplete.</div><button class="btn primary" id="poiGo" style="margin-top:10px">Directions</button>` });
+      $("poiGo").onclick = () => { closeLayer("card", true); setDest([lngLat.lng, lngLat.lat], p.name || p.label); };
     },
     onStationClick: (p, lngLat) => {
       const s = (p.kind === "dms" ? state.dms : state.rwis).find(x => String(x.id) === String(p.id));
@@ -837,7 +873,7 @@ async function boot() {
         body = `<div class="facts">${factRows([...rwisFacts(s), ...(rep ? reportFacts(rep) : [])].map(([k, v]) => [esc(k), esc(v)]))}</div>` +
           (s.icy ? `<div class="chip-warn" style="margin-top:8px">${icon("temp", "sm")}Freezing: watch for ice</div>` : "") + (rep && rep.chains ? `<div class="chip-warn chip-bad" style="margin-top:8px">${icon("alert", "sm")}Chains or traction tires required</div>` : "");
       }
-      new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat).setHTML(`<div class="pc"><b>${esc(s.name)}</b>${s.route ? `<span class="dim small">${esc(s.route)}</span>` : ""}${body}</div>`).addTo(map);
+      openCard({ title: s.name, sub: s.route || "", lngLat, body });
     },
     onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
     onRouteClick: i => { if (!state.navOn && state.routes) selectRoute(i, false); },
@@ -845,7 +881,11 @@ async function boot() {
   });
   // Debug boxes fill in when opened
   $("dbgBox").addEventListener("toggle", e => { if (e.target.open) Object.keys(dbg).forEach(writeDebug); });
-  window.addEventListener("popstate", e => show((e.state && e.state.v) || "map", false));
+  window.addEventListener("popstate", e => {
+    if (silent) { silent--; return; }
+    const l = layers.pop(); if (l) { l.close(); return; }
+    show((e.state && e.state.v) || "map", false);
+  });
 
   // Show what we already know instantly, then refresh. Polling pauses while the app is hidden.
   const cachedInc = cacheGet("incidents", CACHE_TTL.incidents);

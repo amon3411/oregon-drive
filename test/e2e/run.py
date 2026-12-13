@@ -143,7 +143,16 @@ def camera_feed(pw):
     ok(box[0] >= 0 and box[1] <= box[4] + 0.5 and box[2] >= 0, f"camera card off screen: {box}")
     ok(a.page.evaluate("document.documentElement.scrollWidth <= innerWidth && scrollY === 0"), "page slid or scrolled sideways")
     a.shot("camera-feed")
-    a.page.click("#feedClose"); ok(not a.visible("#feed"), "camera card did not close")
+    a.page.click("#feedOpen"); a.page.wait_for_timeout(300)
+    ok(a.visible("#viewer") and a.visible("#vimg"), "full-screen camera window did not open")
+    a.shot("camera-viewer")
+    a.page.go_back(); a.page.wait_for_timeout(300)
+    ok(not a.visible("#viewer") and a.visible("#feed"), "Back should close the full-screen window and keep the card")
+    a.page.go_back(); a.page.wait_for_timeout(300)
+    ok(not a.visible("#feed"), "Back should close the camera card")
+    a.page.evaluate("() => { const m = window.__map, c = m.project([%f, %f]); m.fire('click', { point: c, lngLat: {lng: %f, lat: %f}, originalEvent: {} }); }" % (lerp(0.4)[0], lerp(0.4)[1], lerp(0.4)[0], lerp(0.4)[1]))
+    a.page.wait_for_timeout(300)
+    a.page.click("#feedClose"); a.page.wait_for_timeout(300); ok(not a.visible("#feed"), "camera card did not close")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def trip_report(pw):
@@ -156,8 +165,15 @@ def trip_report(pw):
         ok(w in t, f"trip report missing {w!r}: {t[:300]}")
     ok(a.page.evaluate("document.querySelector('#tripRep').scrollWidth <= innerWidth"), "trip report scrolls sideways")
     a.shot("trip-report")
+    a.page.go_back(); a.page.wait_for_timeout(300)
+    ok(not a.visible("#tripRep") and a.visible("#tripBtn"), "Back should close the trip report and keep the route")
+    a.page.click("#tripBtn"); a.page.wait_for_timeout(300)
     a.page.locator("#tripRep [data-feed]").first.click(); a.page.wait_for_timeout(400)
     ok(a.visible("#feed") and not a.visible("#tripRep"), "View live should open the camera card")
+    a.page.go_back(); a.page.wait_for_timeout(300)
+    ok(not a.visible("#feed") and a.visible("#tripBtn"), "Back from the camera card should return to the route")
+    a.page.go_back(); a.page.wait_for_timeout(300)
+    ok(not a.visible("#tripBtn"), "Back on the route should clear it")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def places_layer(pw):
