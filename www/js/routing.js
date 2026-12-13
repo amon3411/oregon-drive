@@ -58,10 +58,11 @@ export function scoreRoute(route, ctx) {
   const other = inc.length - (closure ? n("closure") : 0) - crash - work - wx;
   const icy = near(ctx.rwis.filter(s => s.icy), 3000).length;
   const chains = near(ctx.reports.filter(s => s.chains), 4000).length > 0;
-  const penaltyMin = (closure ? 180 : 0) + Math.min(crash, 3) * 8 + Math.min(work, 4) * 3 + Math.min(wx, 3) * 2 +
+  const fire = (ctx.fires || []).filter(f => f.kind === "wf" && incidentsNearRoute(route, [f], 3000 + (f.radius || 0)).length).length;
+  const penaltyMin = fire * 15 + (closure ? 180 : 0) + Math.min(crash, 3) * 8 + Math.min(work, 4) * 3 + Math.min(wx, 3) * 2 +
     Math.min(icy, 3) * 4 + (chains ? 20 : 0) + Math.min(Math.max(other, 0), 5);
-  const danger = dangerRating({ closure, crash, work, wx, icy, chains, other: Math.max(other, 0) });
-  return { closure, crash, work, wx, icy, chains, incidents: inc.length, penaltyMin, danger, total: route.duration / 60 + penaltyMin };
+  const danger = dangerRating({ fire, closure, crash, work, wx, icy, chains, other: Math.max(other, 0) });
+  return { fire, closure, crash, work, wx, icy, chains, incidents: inc.length, penaltyMin, danger, total: route.duration / 60 + penaltyMin };
 }
 
 // Danger rating 0-100 from what live data reports on the route (not a prediction of crashes).
@@ -69,6 +70,7 @@ export function scoreRoute(route, ctx) {
 export function dangerRating(f) {
   const parts = [
     [f.closure ? 60 : 0, "Road closure"],
+    [Math.min(f.fire || 0, 2) * 20, `${f.fire} wildfire${f.fire > 1 ? "s" : ""} near the route`],
     [Math.min(f.crash, 3) * 15, `${f.crash} crash${f.crash > 1 ? "es" : ""}`],
     [f.chains ? 25 : 0, "Chain or traction rules"],
     [Math.min(f.icy, 3) * 8, `Freezing at ${f.icy} station${f.icy > 1 ? "s" : ""}`],

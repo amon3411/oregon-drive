@@ -5,6 +5,7 @@ import { esc, inRegion, haversine, fmtDist, fmtTime, miles } from "./util.js";
 import { loadIncidents, loadCameras, KINDS } from "./tripcheck.js";
 import { forecastAt } from "./weather.js";
 import { record, hotspots } from "./history.js";
+import { loadFires, fireGeoJson, fireRadius } from "./fire.js";
 import { loadNws } from "./nws.js";
 import { searchPlaces, categoryTag } from "./search.js";
 import { loadEia, getPrices, setPrice, ageText, isStale } from "./gas.js";
@@ -225,6 +226,17 @@ async function refreshNws() {
   } catch (e) { return false; }
 }
 
+async function refreshFires() {
+  try {
+    const { list, perims } = await loadFires();
+    state.fires = list.map(f => ({ ...f, radius: fireRadius(f) }));
+    setData("fire", fireGeoJson(state.fires)); setData("fireperim", perims); renderAlerts();
+    return true;
+  } catch (e) { return false; }
+}
+const fmtAcres = a => a == null ? "Size not reported" : a >= 1000 ? `${(a / 1000).toFixed(a >= 10000 ? 0 : 1)}k acres` : `${a.toLocaleString()} acres`;
+const fireLine = f => [fmtAcres(f.acres), f.contained == null ? "Containment not reported" : `${f.contained}% contained`].join(" · ");
+
 async function refreshCameras(force = false) {
   if (!force) {
     const c = cacheGet("cameras", CACHE_TTL.cameras);
@@ -303,6 +315,11 @@ function renderAlerts() {
   if (hereWx) h += `<div class="section">Weather ${state.userPos ? "here" : "in Bend"}</div>` + weatherCard(hereWx);
   h += `<div class="section">Weather alerts</div>`;
   h += state.nws.length ? state.nws.map(a => alertRow("wx", /severe|extreme/i.test(a.severity) ? "bad" : "warn", a.headline, (a.area || "").slice(0, 140))).join("") : `<div class="empty">No active weather alerts.</div>`;
+  const flags = state.nws.filter(a => /red flag|fire weather/i.test(a.event || a.headline || ""));
+  const fires = [...state.fires].sort((a, b) => (a.kind === "rx") - (b.kind === "rx") || (b.acres || 0) - (a.acres || 0)).slice(0, 10);
+  h += `<div class="section">Wildfires</div>`;
+  h += flags.map(a => alertRow("fire", "bad", a.headline, (a.area || "").slice(0, 140))).join("");
+  h += fires.length ? fires.map(f => alertRow("fire", f.kind === "rx" ? "warn" : "bad", f.name + (f.kind === "rx" ? " (prescribed burn)" : ""), `${fireLine(f)}${f.county ? " · " + f.county + " County" : ""}`, undefined).replace('class="item"', `class="item" data-f="${state.fires.indexOf(f)}"`)).join("") : (flags.length ? "" : `<div class="empty">No active fires reported in Oregon.</div>`);
   h += `<div class="section">Mountain passes</div>` + passCards();
   const reps = state.reports.filter(r => r.chains || r.road || r.rules.length).sort((a, b) => b.chains - a.chains).slice(0, 12);
   if (reps.length) h += `<div class="section">Road conditions</div>` + reps.map(r => alertRow(r.chains ? "alert" : "wx", r.chains ? "bad" : "warn", r.name + (r.route ? ` (${r.route})` : ""), describeReport(r), undefined)).join("");
@@ -318,6 +335,7 @@ function renderAlerts() {
   el.querySelectorAll("[data-i]").forEach(n => n.onclick = () => {
     const x = state.incidents[+n.dataset.i]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 });
   });
+  el.querySelectorAll("[data-f]").forEach(n => n.onclick = () => { const f = state.fires[+n.dataset.f]; show("map"); map.flyTo({ center: [f.lon, f.lat], zoom: 10 }); });
   el.querySelectorAll("[data-h]").forEach(n => n.onclick = () => { const x = hs[+n.dataset.h]; show("map"); map.flyTo({ center: [x.lon, x.lat], zoom: 13 }); });
   el.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { show("map"); map.flyTo({ center: PASSES[+b.dataset.p].lngLat, zoom: 11 }); });
   el.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => {
@@ -417,7 +435,7 @@ async function getOrigin() {
 }
 
 const viaOf = r => (r.legs[0].steps.filter(x => x.name).sort((p, q) => q.distance - p.distance)[0] || {}).name || "";
-const routeCtx = () => ({ incidents: state.incidents, rwis: state.rwis, reports: state.reports, dms: state.dms });
+const routeCtx = () => ({ fires: state.fires, incidents: state.incidents, rwis: state.rwis, reports: state.reports, dms: state.dms });
 
 async function getRoute() {
   sheet.innerHTML = `<div class="handle"></div><div class="sub">Finding routes…</div>`;
@@ -501,7 +519,7 @@ function renderRouteSheet() {
 const tripItems = x => {
   const r = x.route, inc = state.incidents, miLabel = m => `Mile ${miles(m).toFixed(0)}`;
   const mk = (a, o) => ({ at: a.at, off: a.off, ...o });
-  const warns = [], police = [], cams = [], plates = [], svc = [];
+  const fires = [], warns = [], police = [], cams = [], plates = [], svc = [];
   for (const a of alongRoute(r, inc, 500)) {
     const i = a.item, o = mk(a, { id: i.id, kind: i.kind, title: sentence(i.title), detail: clean(i.detail), lon: i.lon, lat: i.lat });
     (i.kind === "police" ? police : warns).push(o);
@@ -515,10 +533,11 @@ const tripItems = x => {
     plates.push(mk(a, { kind: z.kind, title: z.name || POI_KINDS[z.kind].label, detail: [POI_KINDS[z.kind].label, z.owner && "Run by " + z.owner, z.maxspeed && "Limit " + z.maxspeed, z.dir && "Faces " + z.dir].filter(Boolean).join(" · "), lon: z.lon, lat: z.lat }));
   }
   for (const a of alongRoute(r, pois.filter(z => ["fuel", "ev", "rest"].includes(z.kind)), 1500)) svc.push(mk(a, { kind: a.item.kind, title: a.item.name || POI_KINDS[a.item.kind].label, detail: POI_KINDS[a.item.kind].label, lon: a.item.lon, lat: a.item.lat }));
+  for (const a of alongRoute(r, state.fires, 12000)) { const f = a.item; if (a.off <= 3000 + (f.radius || 0) + (f.kind === "rx" ? 0 : 6000)) fires.push(mk(a, { kind: "fire", title: f.name + (f.kind === "rx" ? " (prescribed burn)" : ""), detail: `${fireLine(f)} · ${miles(a.off).toFixed(0)} mi from the route`, lon: f.lon, lat: f.lat })); }
   const by = (l) => l.sort((a, b) => a.at - b.at);
-  return { warns: by(warns), police: by(police), cams, plates, svc, miLabel };
+  return { fires: by(fires), warns: by(warns), police: by(police), cams, plates, svc, miLabel };
 };
-const ICON_OF = { crash: "alert", closure: "block", police: "alert", weather: "temp", work: "cone", incident: "alert", sign: "sign", flock: "cam", alpr: "cam", speed: "cam", red: "cam", fuel: "pin", ev: "pin", rest: "pin" };
+const ICON_OF = { fire: "fire", crash: "alert", closure: "block", police: "alert", weather: "temp", work: "cone", incident: "alert", sign: "sign", flock: "cam", alpr: "cam", speed: "cam", red: "cam", fuel: "pin", ev: "pin", rest: "pin" };
 function tripRows(list, mi, more) {
   if (!list.length) return "";
   return list.map((o, n) => `<div class="tr" data-lon="${o.lon}" data-lat="${o.lat}"><span class="tri">${icon(ICON_OF[o.kind] || "cam", "sm")}</span>
@@ -533,6 +552,7 @@ function openTripReport() {
     <div class="drate dg-${d.level}"><div class="dtop"><b>${d.label}</b><span>${d.score}/100</span></div><div class="dbar" aria-hidden="true"><i style="width:${Math.max(4, d.score)}%"></i></div>
       <small>${esc(fmtTime(x.route.duration))} · ${miles(x.route.distance).toFixed(0)} mi${viaOf(x.route) ? " · via " + esc(viaOf(x.route)) : ""}. Based on live TripCheck data, not a forecast.</small></div>
     ${sec("Safety warnings", T.warns.length, `<div class="trl" data-sec="warns">${tripRows(T.warns, mi)}</div>`, "Nothing reported on this route right now.")}
+    ${sec("Wildfires near the route", T.fires.length, `<div class="trl" data-sec="fires">${tripRows(T.fires, mi)}</div>`, "No active fires reported near this route.")}
     ${sec("Police alerts", T.police.length, `<div class="trl" data-sec="police">${tripRows(T.police, mi)}</div>`, "No police activity listed by ODOT along this route. Police only appear when ODOT reports them.")}
     ${sec("Traffic cameras", T.cams.length, `<div class="trl" data-sec="cams">${tripRows(T.cams, mi)}</div>`, "No traffic cameras on this route.")}
     ${sec("Flock, plate reader and speed cameras", T.plates.length, `<div class="trl" data-sec="plates">${tripRows(T.plates, mi)}</div>`, "None mapped on this route. OpenStreetMap volunteers map these, so some may be missing.")}
@@ -833,7 +853,7 @@ async function boot() {
 
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
   const toggle = (id, layers) => { let on = true; $(id).onclick = e => { on = !on; e.currentTarget.classList.toggle("on", on); layers.forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none")); }; };
-  toggle("lyInc", ["inc"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
+  toggle("lyInc", ["inc"]); toggle("lyFire", ["fire", "fireperim-fill", "fireperim-line"]); toggle("lyWx", ["nws-fill", "nws-line"]); toggle("lyCam", ["cam"]); toggle("lyRw", ["rwis", "dms"]);
   $("lyMe").onclick = () => { startLocation(); if (state.userPos) map.flyTo({ center: state.userPos, zoom: 13 }); else { locBanner("Finding your location…"); setTimeout(() => { if (!state.userPos && locMsg) locBanner("Still looking. GPS can take a minute indoors, try near a window."); }, 12000); } };
   const muteUi = () => { $("dbMute").classList.toggle("off", !voiceOn); $("dbMute").innerHTML = `<svg class="ic"><use href="#i-${voiceOn ? "vol" : "mute"}"/></svg>`; };
   muteUi();
@@ -874,6 +894,14 @@ async function boot() {
       }
       openCard({ title: s.name, sub: s.route || "", lngLat, body });
     },
+    onFireClick: (p, lngLat) => {
+      const f = state.fires.find(x => x.id === p.id) || p, rx = f.kind === "rx";
+      const rows = [["Size", fmtAcres(f.acres)], ["Contained", f.contained == null ? "Not reported" : f.contained + "%"], f.county && ["County", f.county + " County"],
+        f.since && ["Reported", new Date(f.since).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })], f.cause && f.cause !== "Undetermined" && ["Cause", f.cause]].filter(Boolean);
+      openCard({ title: f.name, sub: rx ? "Prescribed burn" : "Wildfire", lngLat,
+        body: `<div class="facts">${factRows(rows.map(([k, v]) => [esc(k), esc(v)]))}</div>${f.note ? `<div class="pl" style="margin-top:8px">${esc(f.note)}</div>` : ""}
+          <div class="dim small" style="margin-top:8px">${rx ? "A planned burn. Expect smoke and slower traffic nearby." : "Fires move fast. Check your county sheriff or Oregon Emergency Management for evacuation levels."} Data: NIFC, updated every 30 minutes.</div>` });
+    },
     onCameraClick: (p, lngLat) => cameraPopup(p, lngLat),
     onRouteClick: i => { if (!state.navOn && state.routes) selectRoute(i, false); },
     onMapClick: lngLat => { if (!state.navOn) setDest(lngLat, "Dropped pin"); }
@@ -892,6 +920,7 @@ async function boot() {
   const incPoll = poll(refreshIncidents, POLL.incidents);
   const camPoll = poll(() => refreshCameras(false), 6 * 3600 * 1000);
   poll(refreshNws, POLL.nws);
+  poll(refreshFires, 30 * 60000);
   const rwPoll = poll(refreshRwis, POLL2.rwis), dmPoll = poll(refreshDms, POLL2.dms), rpPoll = poll(refreshReports, POLL2.rwis);
   poll(refreshPois, 24 * 3600 * 1000);
   renderPoiPanel();

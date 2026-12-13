@@ -252,3 +252,19 @@ test("Flock and other plate readers are told apart, with details", () => {
   const sp = classifyPoi({ type: "node", id: 3, lon: -121.3, lat: 44.0, tags: { highway: "speed_camera", maxspeed: "35" } });
   assert.equal(sp.kind, "speed"); assert.equal(sp.maxspeed, "35");
 });
+
+import { normalizeFires, fireRadius } from "../www/js/fire.js";
+test("wildfires: contained fires dropped, prescribed burns marked, names tidied", () => {
+  const f = (n, cat, size, pct, c = [-121.5, 44.2]) => ({ type: "Feature", geometry: { type: "Point", coordinates: c }, properties: { IncidentName: n, IncidentTypeCategory: cat, IncidentSize: size, PercentContained: pct } });
+  const out = normalizeFires({ features: [f("BIG CREEK", "WF", 1200, 30), f("DONE", "WF", 10, 100), f("SODA RX", "RX", 77, null), f("ODD", "CX", 5, 0), { type: "Feature", geometry: null, properties: {} }] });
+  assert.equal(out.length, 2);
+  assert.equal(out[0].name, "Big Creek"); assert.equal(out[0].kind, "wf"); assert.equal(out[0].contained, 30);
+  assert.equal(out[1].kind, "rx"); assert.equal(out[1].name, "Soda RX");
+  assert.ok(fireRadius({ acres: 1000 }) > 1000 && fireRadius({ acres: null }) === 0);
+});
+test("danger rating counts wildfires near the route", () => {
+  const none = { fire: 0, closure: false, crash: 0, work: 0, wx: 0, icy: 0, chains: false, other: 0 };
+  assert.equal(dangerRating({ ...none, fire: 1 }).level, "moderate");
+  assert.equal(dangerRating({ ...none, fire: 2 }).level, "high");
+  assert.match(dangerRating({ ...none, fire: 1 }).reasons[0], /wildfire/);
+});

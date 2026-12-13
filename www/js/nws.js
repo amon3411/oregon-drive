@@ -9,6 +9,7 @@ export async function loadNws() {
     list: feats.map(f => ({
       id: f.id,
       headline: f.properties.headline || f.properties.event,
+      event: f.properties.event || "",
       severity: f.properties.severity,
       area: f.properties.areaDesc
     })),

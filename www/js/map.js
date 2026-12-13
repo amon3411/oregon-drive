@@ -6,7 +6,7 @@ const dark = () => window.matchMedia && window.matchMedia("(prefers-color-scheme
 let baseLayers = [];
 const last = {};   // last data sent per source, so unchanged refreshes cost nothing
 
-export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick, onPoiClick, onFoundClick, onSavedClick }) {
+export async function createMap({ onIncidentClick, onCameraClick, onStationClick, onRouteClick, onMapClick, onPoiClick, onFoundClick, onSavedClick, onFireClick }) {
   const [[w, s], [e, n]] = REGION.bounds;
   map = new maplibregl.Map({
     container: "map",
@@ -35,6 +35,10 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.addLayer({ id: "nws-fill", type: "fill", source: "nws", paint: { "fill-color": "#e37400", "fill-opacity": 0.16 } });
   map.addLayer({ id: "nws-line", type: "line", source: "nws", paint: { "line-color": "#e37400", "line-width": 1.5 } });
 
+  map.addSource("fireperim", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "fireperim-fill", type: "fill", source: "fireperim", paint: { "fill-color": "#ff6d00", "fill-opacity": 0.28 } });
+  map.addLayer({ id: "fireperim-line", type: "line", source: "fireperim", paint: { "line-color": "#d93025", "line-width": 2 } });
+
   map.addSource("routealt", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "routealt", type: "line", source: "routealt", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#9aa0a6", "line-width": 6 } });
   map.addLayer({ id: "routealt-hit", type: "line", source: "routealt", paint: { "line-color": "#000", "line-opacity": 0.01, "line-width": 26 } });
@@ -61,6 +65,11 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
     "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2.5,
     "circle-color": ["match", ["get", "kind"], "closure", "#d93025", "crash", "#c5221f", "police", "#1a73e8", "weather", "#7b1fa2", "work", "#f9ab00", "#e37400"] } });
 
+  map.addSource("fire", { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "fire", type: "circle", source: "fire", paint: {
+    "circle-radius": ["interpolate", ["linear"], ["get", "size"], 0, 8, 1000, 11, 50000, 17], "circle-stroke-color": "#fff", "circle-stroke-width": 2.5,
+    "circle-color": ["match", ["get", "kind"], "rx", "#8d6e63", "#ff6d00"] } });
+
   map.addSource("poi", { type: "geojson", data: EMPTY });
   map.addLayer({ id: "poi", type: "circle", source: "poi", minzoom: 8, paint: {
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7], "circle-stroke-color": "#fff", "circle-stroke-width": 2,
@@ -79,6 +88,7 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   map.addLayer({ id: "dest", type: "circle", source: "dest", paint: { "circle-radius": 9, "circle-color": "#d93025", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
 
   map.on("click", "inc", ev => onIncidentClick(ev.features[0].properties, ev.lngLat));
+  map.on("click", "fire", ev => onFireClick && onFireClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "cam", ev => onCameraClick(ev.features[0].properties, ev.lngLat));
   map.on("click", "saved", ev => onSavedClick && onSavedClick(+ev.features[0].properties.i, ev.features[0].properties.kind));
   map.on("click", "found", ev => onFoundClick && onFoundClick(+ev.features[0].properties.i));
@@ -91,7 +101,7 @@ export async function createMap({ onIncidentClick, onCameraClick, onStationClick
   const cancel = () => { clearTimeout(hold); hold = null; };
   const begin = ev => {
     cancel(); const at = ev.point, lngLat = ev.lngLat;
-    if (map.queryRenderedFeatures(at, { layers: ["inc", "cam", "rwis", "dms", "poi", "found", "saved", "routealt-hit"] }).length) return;
+    if (map.queryRenderedFeatures(at, { layers: ["inc", "fire", "cam", "rwis", "dms", "poi", "found", "saved", "routealt-hit"] }).length) return;
     hold = setTimeout(() => { hold = null; try { navigator.vibrate && navigator.vibrate(35); } catch (e) { /* ignore */ } onMapClick([lngLat.lng, lngLat.lat]); }, 600);
     map._holdFrom = at;
   };

@@ -8,6 +8,7 @@ export const store = {
 export const state = {
   incidents: [],   // { id, lat, lon, title, detail, kind }
   cameras: [],     // { id, name, route, milepoint, url, lat, lon }
+  fires: [],       // wildfires (NIFC)
   rwis: [],        // road weather stations
   reports: [],     // road condition and chain reports
   dms: [],         // message signs

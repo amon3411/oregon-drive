@@ -31,7 +31,7 @@ NOMI = [{"display_name": "Bend, Oregon", "lon": "-121.31", "lat": "44.06"}]
 
 class Net:
     """Records which outside services the app called, and lets a test change what they return."""
-    def __init__(self): self.hits = []; self.osrm_status = 200; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]; self.photon = PHOTON
+    def __init__(self): self.hits = []; self.osrm_status = 200; self.fires = False; self.tc_status = 200; self.inc = incidents(lerp(0.62)); self.routes = [ROUTE_FAST, ROUTE_ALT]; self.photon = PHOTON
     def handler(self, r):
         u = r.request.url; self.hits.append(u)
         if "odot.state" in u:
@@ -46,6 +46,12 @@ class Net:
             return r.fulfill(json={"response": {"data": [
                 {"period": "2026-12-07", "area-name": "U.S.", "value": "3.10"},
                 {"period": "2026-12-07", "area-name": "West Coast (PADD 5) Except California", "value": "3.62"}]}})
+        if "arcgis" in u:
+            if "Perimeters" in u: return r.fulfill(json={"type": "FeatureCollection", "features": []})
+            if not self.fires: return r.fulfill(json={"type": "FeatureCollection", "features": []})
+            return r.fulfill(json={"type": "FeatureCollection", "features": [
+                {"type": "Feature", "geometry": {"type": "Point", "coordinates": lerp(0.3)}, "properties": {"IncidentName": "TEST CREEK", "IncidentTypeCategory": "WF", "IncidentSize": 2500, "PercentContained": 20, "POOCounty": "Linn", "FireDiscoveryDateTime": 1780000000000}},
+                {"type": "Feature", "geometry": {"type": "Point", "coordinates": lerp(0.8)}, "properties": {"IncidentName": "OLD FIRE", "IncidentTypeCategory": "WF", "IncidentSize": 90, "PercentContained": 100}}]})
         if "overpass" in u:
             if "ALPR" in u or "speed_camera" in u:
                 p = lerp(0.52)    # a speed camera on the route, a gas station in town
@@ -64,7 +70,7 @@ class Net:
         return r.abort()
     def count(self, s): return sum(1 for h in self.hits if s in h)
 
-EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass|api\.eia\.gov|nationalmap\.gov)")
+EXTERNAL = re.compile(r"https://[^/]*(openfreemap|osrm|nominatim|photon|weather\.gov|odot\.state|openstreetmap|overpass|api\.eia\.gov|nationalmap\.gov|arcgis\.com)")
 
 class App:
     def __init__(self, pw, net, at=A, dark=False):
@@ -174,6 +180,24 @@ def trip_report(pw):
     ok(not a.visible("#feed") and a.visible("#tripBtn"), "Back from the camera card should return to the route")
     a.page.go_back(); a.page.wait_for_timeout(300)
     ok(not a.visible("#tripBtn"), "Back on the route should clear it")
+    ok(not a.errors, f"JS errors: {a.errors}"); a.close()
+
+def wildfires(pw):
+    net = Net(); net.fires = True; a = App(pw, net); a.page.wait_for_timeout(600)
+    ok(net.count("arcgis") >= 1, "fires should load from NIFC")
+    a.page.click('nav button[data-v="vAlerts"]'); a.page.wait_for_timeout(300)
+    t = a.text("#alertList")
+    ok("Wildfires" in t and "Test Creek" in t and "20% contained" in t, "fire missing from Alerts: " + t[:300])
+    ok("Old Fire" not in t, "contained fires should be hidden")
+    a.page.click('nav button[data-v="vSettings"]'); a.page.click('nav button[data-v="map"]'); a.page.wait_for_timeout(200)
+    a.route_to_sisters()
+    ok("OR 22" in a.text(".routes button.on"), "the route away from the fire should be recommended first: " + a.text(".routes"))
+    a.page.locator(".routes button", has_text="US 20").click(); a.page.wait_for_timeout(300)
+    ok("risk" in a.text(".drate").lower() and "wildfire" in a.text(".drate").lower(), "danger meter should mention the fire: " + a.text(".drate"))
+    a.page.click("#tripBtn"); a.page.wait_for_timeout(400)
+    t = a.text("#tripRep")
+    ok("Wildfires near the route" in t and "Test Creek" in t, "fire missing from trip report: " + t[:400])
+    a.shot("trip-fire")
     ok(not a.errors, f"JS errors: {a.errors}"); a.close()
 
 def places_layer(pw):
@@ -342,7 +366,7 @@ def alerts_layout(pw):
 def dark_mode(pw):
     net = Net(); a = App(pw, net, dark=True); a.route_to_sisters(); a.shot("routes-dark"); a.close()
 
-SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, camera_feed, trip_report, places_layer, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, alerts_layout, dark_mode]
+SCENARIOS = [boot, settings_links, tripcheck_error, search, route_choices, camera_feed, trip_report, wildfires, places_layer, brand_search, nearby_category, recents_and_category_suggestion, gas_prices, long_press_pin, map_types, saved_places, add_stop, avoid_compass_places, along_route_and_steps, you_tab_and_search_screen, routing_fallback, alerts_layout, dark_mode]
 
 if __name__ == "__main__":
     only = sys.argv[1:]
